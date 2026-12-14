@@ -1,0 +1,17 @@
+# Jangan pernah commit kunci atau data terenkripsi
+*.pem
+*.enc
+*.meta.json
+riwayat.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store

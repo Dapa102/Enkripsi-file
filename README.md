@@ -1,0 +1,550 @@
+# Sistem Enkripsi Berkas
+
+Aplikasi Python untuk **mengenkripsi berkas** dengan enkripsi hibrida
+**AES-256-GCM + RSA-3072-OAEP**. Berkas asli diubah menjadi berkas `.enc`
+yang hanya dapat dibuka kembali dengan **file kunci `.pem`** dan
+**passphrase**-nya. Setiap proses enkripsi dan dekripsi **diukur durasinya**
+dan dicatat ke console, header berkas `.enc`, metadata `.json`, serta log
+`riwayat.log`.
+
+Tersedia dua antarmuka:
+
+- **CLI** — dijalankan dari terminal, cocok untuk otomasi dan pengujian.
+- **GUI Tkinter** — jendela grafis dengan tab Kunci, Enkripsi, dan Dekripsi.
+
+---
+
+## Daftar Isi
+
+1. [Fitur](#fitur)
+2. [Prasyarat](#prasyarat)
+3. [Instalasi](#instalasi)
+4. [Mulai Cepat](#mulai-cepat)
+5. [Panduan CLI](#panduan-cli)
+6. [Panduan GUI](#panduan-gui)
+7. [Berkas yang Dihasilkan](#berkas-yang-dihasilkan)
+8. [Cara Kerja](#cara-kerja)
+9. [Keamanan dan Batasan](#keamanan-dan-batasan)
+10. [Struktur Proyek](#struktur-proyek)
+11. [Menjalankan Pengujian](#menjalankan-pengujian)
+12. [Pemecahan Masalah](#pemecahan-masalah)
+13. [FAQ](#faq)
+
+---
+
+## Fitur
+
+| Fitur | Keterangan |
+|---|---|
+| Enkripsi hibrida | Isi berkas dengan **AES-256-GCM**, kunci AES dibungkus **RSA-3072-OAEP-SHA256** |
+| Kunci `.pem` berpassphrase | Kunci privat disimpan sebagai PKCS#8 terenkripsi (`BestAvailableEncryption`) dengan izin file `0600` |
+| Deteksi manipulasi | Tag GCM + SHA-256 memastikan berkas tidak diubah; header (nama, ukuran, algoritma, chunk) ikut diautentikasi |
+| Streaming | Diproses per chunk (default 1 MB), aman untuk berkas besar tanpa memuat seluruh isi ke memori |
+| Pencatatan durasi | Durasi & throughput muncul di console, header `.enc`, metadata `.json`, dan `riwayat.log` |
+| Metadata terpisah | Satu berkas `namafile.enc.meta.json` yang diperbarui saat dekripsi |
+| CLI + GUI | Terminal dan antarmuka Tkinter berbagi mesin yang sama |
+| Hapus berkas asli (opsional) | Nonaktif secara default; bila diminta, berkas asli baru dihapus **setelah** hasil enkripsi diverifikasi |
+| Uji otomatis | 17 tes `unittest` mencakup roundtrip, passphrase salah, kunci salah, berkas diubah, metadata, dan log |
+
+---
+
+## Prasyarat
+
+- **Python 3.10+** (dikembangkan dan diuji dengan Python 3.12)
+- Library [`cryptography`](https://cryptography.io/) versi 41 atau lebih baru
+- **Tkinter** hanya diperlukan untuk GUI (di Linux biasanya paket `python3-tk`)
+
+---
+
+## Instalasi
+
+```bash
+cd sistem-enkripsi-file
+
+# (disarankan) virtual environment
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+
+pip install -r requirements.txt
+```
+
+Untuk GUI di Debian/Ubuntu:
+
+```bash
+sudo apt install python3-tk
+```
+
+Cek instalasi:
+
+```bash
+python3 main.py --help
+python3 -c "import tkinter; print('Tkinter siap')"
+```
+
+---
+
+## Mulai Cepat
+
+Tiga langkah inti: buat kunci, enkripsi, dekripsi.
+
+```bash
+# 1) Buat kunci.pem (passphrase diminta dua kali, minimal 8 karakter)
+python3 main.py buat-kunci --keluaran kunci.pem
+
+# 2) Enkripsi berkas -> laporan.pdf.enc + laporan.pdf.enc.meta.json
+python3 main.py enkripsi laporan.pdf --kunci kunci.pem
+
+# 3) Dekripsi kembali -> laporan.pdf di folder yang sama
+python3 main.py dekripsi laporan.pdf.enc --kunci kunci.pem
+```
+
+Contoh keluaran enkripsi:
+
+```text
+✓ Enkripsi selesai
+  Berkas asli       : /home/user/laporan.pdf (1.00 MB)
+  Berkas terenkripsi: /home/user/laporan.pdf.enc (1.00 MB)
+  Algoritma         : RSA-3072-OAEP-SHA256 + AES-256-GCM
+  Durasi            : 0.005 detik
+  Throughput        : 188.04 MB/s
+  SHA-256 asli      : e22a40fb1b2e24a00856993a922c035eea6bd34d5f87f026b1bd0b285755c328
+  Metadata          : /home/user/laporan.pdf.enc.meta.json
+  Log               : riwayat.log
+```
+
+> **Penting:** file `kunci.pem` dan passphrase adalah satu-satunya cara membuka
+> data. **Tidak ada mekanisme pemulihan.** Simpan keduanya di tempat aman dan
+> jangan pernah mengunggah `kunci.pem` ke internet.
+
+---
+
+## Panduan CLI
+
+Semua perintah dijalankan dari akar proyek:
+
+```bash
+python3 main.py <perintah> [opsi]
+```
+
+### `buat-kunci`
+
+```bash
+python3 main.py buat-kunci --keluaran kunci.pem
+```
+
+| Opsi | Default | Keterangan |
+|---|---|---|
+| `--keluaran` | `kunci.pem` | Lokasi file kunci yang dibuat |
+| `--bit` | `3072` | Panjang kunci RSA: `2048`, `3072`, `4096` |
+| `--timpa` | mati | Timpa file kunci bila sudah ada |
+
+Kunci dibuat dengan `--bit 3072` (disarankan). Passphrase diminta lewat
+`getpass`, tidak pernah menjadi argumen agar tidak tersimpan di riwayat shell.
+Passphrase minimal **8 karakter** dan harus diketik dua kali.
+
+### `info-kunci`
+
+```bash
+python3 main.py info-kunci --kunci kunci.pem
+```
+
+Menampilkan algoritma, fingerprint SHA-256 kunci publik, dan status proteksi.
+Berguna untuk memastikan file kunci yang benar sebelum dekripsi.
+
+### `enkripsi`
+
+```bash
+python3 main.py enkripsi laporan.pdf --kunci kunci.pem
+```
+
+| Opsi | Default | Keterangan |
+|---|---|---|
+| `berkas` | — | Berkas yang akan dienkripsi |
+| `--kunci` | `kunci.pem` | Lokasi file kunci |
+| `--keluaran` | `<berkas>.enc` | Nama berkas hasil |
+| `--chunk-mb` | `1` | Ukuran chunk pemrosesan (MB) |
+| `--hapus-asli` | mati | Tawarkan hapus berkas asli setelah verifikasi |
+| `--timpa` | mati | Timpa berkas hasil bila sudah ada |
+| `--log` | `riwayat.log` | Lokasi log riwayat |
+
+- Berkas asli **tidak dihapus** secara default.
+- Metadata JSON ditulis otomatis di samping berkas hasil.
+- Jika `--hapus-asli` dipakai, sistem menanyakan konfirmasi `y/N`, lalu
+  **mendekripsi uji** hasil enkripsi untuk memastikan tag GCM dan SHA-256
+  cocok. Berkas asli hanya dihapus bila verifikasi berhasil.
+
+### `dekripsi`
+
+```bash
+python3 main.py dekripsi laporan.pdf.enc --kunci kunci.pem
+```
+
+| Opsi | Default | Keterangan |
+|---|---|---|
+| `berkas` | — | Berkas `.enc` yang akan didekripsi |
+| `--kunci` | `kunci.pem` | Lokasi file kunci |
+| `--keluaran` | folder `.enc` | Folder (akhiri `/`) atau nama berkas hasil |
+| `--timpa` | mati | Timpa berkas hasil bila sudah ada |
+| `--log` | `riwayat.log` | Lokasi log riwayat |
+
+- Tanpa `--keluaran`, nama asli dari header dipakai dan disimpan di folder
+  yang sama dengan berkas `.enc`.
+- Jika `--keluaran` berupa **folder yang ada** atau diakhiri `/`, nama asli
+  dipakai di dalam folder tersebut.
+- Selain itu, `--keluaran` dianggap **nama berkas hasil**.
+- Hasil dekripsi diverifikasi terhadap SHA-256 di header. Bila berbeda,
+  berkas hasil setengah jadi dihapus dan perintah gagal.
+
+Contoh:
+
+```bash
+# simpan ke folder "pulih/"
+python3 main.py dekripsi laporan.pdf.enc --kunci kunci.pem --keluaran pulih/
+
+# simpan dengan nama lain
+python3 main.py dekripsi laporan.pdf.enc --kunci kunci.pem --keluaran salinan.pdf
+```
+
+### Passphrase salah
+
+CLI memberi **3 kesempatan**. Setelah itu perintah berhenti dengan pesan
+`Terlalu banyak percobaan passphrase salah.` Passphrase tidak pernah
+ditulis ke log.
+
+---
+
+## Panduan GUI
+
+Jalankan:
+
+```bash
+python3 gui.py
+```
+
+Jendela memiliki tiga tab:
+
+1. **Kunci**
+   - Tentukan lokasi file kunci (default `kunci.pem`).
+   - Pilih panjang RSA (default 3072).
+   - Isi passphrase dan ulangi.
+   - Klik **Buat Kunci Baru**. Fingerprint akan ditampilkan.
+
+2. **Enkripsi**
+   - Pilih berkas, file kunci, dan isi passphrase.
+   - Centang *"Hapus berkas asli setelah enkripsi"* bila diinginkan
+     (nonaktif secara default, disertai dialog peringatan).
+   - Klik **Enkripsi Berkas**. Progress bar dan status berjalan di latar
+     belakang sehingga jendela tidak membeku.
+   - Setelah selesai, dialog menampilkan durasi, throughput, dan lokasi hasil.
+
+3. **Dekripsi**
+   - Pilih berkas `.enc`, file kunci, dan passphrase.
+   - Folder hasil bersifat opsional; kosongkan untuk menyimpan di samping
+     berkas `.enc`.
+   - Klik **Dekripsi Berkas**.
+
+Field passphrase disamarkan dan dibersihkan otomatis setelah operasi selesai.
+Jika `python3 gui.py` gagal dengan `No module named tkinter`, pasang
+`python3-tk` seperti pada bagian [Instalasi](#instalasi).
+
+---
+
+## Berkas yang Dihasilkan
+
+### 1. Berkas terenkripsi `namafile.enc`
+
+Berisi header biner, ciphertext, dan tag autentikasi:
+
+| Bagian | Ukuran | Keterangan |
+|---|---|---|
+| `MAGIC` | 8 B | `ENCFILE1` |
+| Versi, flag | 2 B | Versi format saat ini `1` |
+| Ukuran kunci | 2 B | Mis. `3072` |
+| Panjang nama | 2 B | Panjang nama asli (UTF-8) |
+| Nama asli | bervariasi | Hanya nama berkas, bukan path |
+| Ukuran asli | 8 B | `uint64` little-endian |
+| SHA-256 asli | 32 B | Untuk verifikasi isi |
+| Nonce | 12 B | Acak, unik per berkas |
+| Durasi enkripsi | 8 B | `float64`, satuan detik |
+| Ukuran chunk | 4 B | `uint32` |
+| Panjang kunci terbungkus | 2 B | `uint16` |
+| Kunci AES terbungkus | 384 B | Untuk RSA-3072 |
+| Ciphertext | = ukuran asli | Hasil AES-GCM |
+| Tag GCM | 16 B | Deteksi manipulasi |
+
+Bagian header yang diketahui saat enkripsi (magic, versi, ukuran kunci, nama,
+ukuran asli, ukuran chunk) diikat sebagai *Additional Authenticated Data* GCM,
+sehingga perubahan header ikut terdeteksi.
+
+### 2. Metadata `namafile.enc.meta.json`
+
+Ditulis saat enkripsi dan **diperbarui** saat dekripsi:
+
+```json
+{
+  "versi": 1,
+  "berkas": {
+    "nama_asli": "data.bin",
+    "ukuran_asli_bytes": 1048576,
+    "sha256_asli": "e22a40fb1b2e24a00856993a922c035eea6bd34d5f87f026b1bd0b285755c328",
+    "algoritma": {
+      "kunci": "RSA-3072-OAEP-SHA256",
+      "isi": "AES-256-GCM",
+      "ukuran_chunk_bytes": 1048576
+    },
+    "berkas_terenkripsi": "data.bin.enc",
+    "ukuran_terenkripsi_bytes": 1049064
+  },
+  "enkripsi": {
+    "pada": "2026-12-14T19:45:49+07:00",
+    "durasi_detik": 0.005318,
+    "throughput_mbps": 188.044
+  },
+  "dekripsi": {
+    "pada": "2026-12-14T19:45:56+07:00",
+    "durasi_detik": 0.00679,
+    "throughput_mbps": 147.27
+  }
+}
+```
+
+Metadata ditulis secara atomik (file sementara lalu `rename`) agar tidak
+korup bila proses berhenti di tengah.
+
+### 3. Log `riwayat.log`
+
+Satu baris per operasi, format:
+
+```text
+waktu | aksi | keterangan | ukuran | durasi | throughput
+```
+
+Contoh:
+
+```text
+2026-12-14T19:45:49+07:00 | ENKRIPSI | data.bin -> data.bin.enc | 1.00 MB | 0.005 detik | 188.04 MB/s
+2026-12-14T19:45:56+07:00 | DEKRIPSI | data.bin.enc -> data.bin | 1.00 MB | 0.007 detik | 147.27 MB/s
+```
+
+Passphrase, kunci, dan isi berkas **tidak pernah** dicatat ke log.
+
+---
+
+## Cara Kerja
+
+### Mengapa hibrida?
+
+RSA hanya dapat mengenkripsi data sangat pendek (untuk RSA-3072-OAEP-SHA256
+maksimal sekitar 318 byte). Berkas berukuran kilobyte sampai gigabyte tidak
+mungkin dienkripsi langsung dengan RSA. Karena itu digunakan pendekatan
+hibrida:
+
+1. Kunci AES-256 dan nonce 12 byte dibuat **acak untuk setiap berkas**.
+2. Isi berkas dienkripsi dengan **AES-256-GCM** per chunk.
+3. Kunci AES dibungkus dengan **kunci publik RSA** pemilik.
+4. Saat dekripsi, kunci privat RSA membuka bungkus kunci AES, lalu isi
+   berkas didekripsi dan diverifikasi.
+
+Dengan cara ini kecepatan AES dan keamanan kunci asimetris didapat sekaligus.
+
+### Alur enkripsi
+
+```text
+berkas asli
+    │
+    ├─► SHA-256 (disimpan di header)
+    │
+    └─► AES-256-GCM (nonce acak) ──► ciphertext ──► tag GCM
+                                              │
+kunci AES acak ──► RSA-OAEP (kunci publik) ───┤
+                                              ▼
+                        header + wrapped key + ciphertext + tag
+                                    │
+                                    ▼
+                              namafile.enc
+```
+
+### Alur dekripsi
+
+```text
+namafile.enc
+    │
+    ├─► baca header (nama, ukuran, SHA-256, nonce, wrapped key)
+    │
+    ├─► RSA-OAEP (kunci privat) ──► kunci AES
+    │
+    ├─► AES-256-GCM dekripsi + verifikasi tag
+    │
+    ├─► cek SHA-256 hasil == header
+    │
+    └─► berkas asli dipulihkan
+```
+
+### Pencatatan durasi
+
+Durasi diukur dengan `time.perf_counter()` di sekitar proses kriptografi dan
+I/O, lalu dicatat di **empat tempat**:
+
+1. Console (CLI/GUI)
+2. Header `.enc` (durasi enkripsi, ikut terbaca saat dekripsi)
+3. Metadata `.json`
+4. `riwayat.log`
+
+Throughput dihitung sebagai `ukuran / durasi` dalam MB/s (1 MB = 1024×1024 B).
+
+---
+
+## Keamanan dan Batasan
+
+### Yang sudah diterapkan
+
+- **AES-256-GCM** memberi kerahasiaan sekaligus autentikasi; manipulasi satu
+  bit pada ciphertext atau tag membuat dekripsi gagal.
+- **RSA-OAEP-SHA256** untuk membungkus kunci AES.
+- **Salt + PBKDF2** (melalui `BestAvailableEncryption` dari library
+  `cryptography`) melindungi kunci privat dengan passphrase.
+- **Nonce acak 12 byte** untuk setiap berkas.
+- **SHA-256** memverifikasi isi hasil dekripsi.
+- **Header diautentikasi** sebagai AAD GCM.
+- File kunci ditulis dengan izin **0600** dan secara atomik.
+- Passphrase tidak pernah masuk argumen CLI, log, atau metadata.
+- Berkas hasil ditulis ke file sementara di direktori tujuan; bila gagal,
+  berkas setengah jadi dihapus.
+
+### Batasan penting
+
+- **Passphrase atau `kunci.pem` hilang = data hilang permanen.** Tidak ada
+  backdoor atau mekanisme pemulihan. Selalu buat cadangan kunci.
+- Model kunci adalah **satu pengguna**: satu kunci privat dipakai untuk
+  enkripsi dan dekripsi. Skema ini bukan untuk banyak penerima.
+- **`--hapus-asli` bukan penghapusan aman.** Pada HDD/SSD, sisa data masih
+  mungkin dipulihkan dengan alat forensik; gunakan enkripsi disk bila perlu.
+- **Metadata `.json` tidak dienkripsi.** Nama berkas, ukuran, hash, dan waktu
+  dapat dibaca siapa pun yang memiliki berkas `.enc` dan `.json`. Jangan
+  menaruh informasi sensitif pada nama berkas.
+- **Durasi enkripsi di header tidak diautentikasi** karena nilainya baru
+  diketahui setelah proses selesai. Ini hanya informasi, bukan data keamanan.
+- Kunci RSA-3072 dan AES-256 kuat untuk saat ini, tetapi **bukan
+  post-quantum**. Untuk kebutuhan jangka sangat panjang, pertimbangkan
+  algoritma pasca-kuantum.
+- Aplikasi ini berorientasi edukasi/tugas dan belum diaudit secara
+  kriptografis untuk produksi.
+
+---
+
+## Struktur Proyek
+
+```text
+sistem-enkripsi-file/
+├── main.py              # CLI: buat-kunci, info-kunci, enkripsi, dekripsi
+├── gui.py               # GUI Tkinter (3 tab)
+├── crypto_engine.py     # Format .enc, streaming AES-GCM, RSA-OAEP, timing
+├── key_manager.py       # Pembuatan/pemuatan kunci PEM berpassphrase
+├── metadata.py          # Metadata JSON atomik + log riwayat
+├── errors.py            # Exception khusus dengan pesan berbahasa Indonesia
+├── requirements.txt     # cryptography>=41.0
+├── README.md
+└── tests/
+    └── test_sistem.py   # 17 tes unittest
+```
+
+Alur dependensi: `main.py` dan `gui.py` → `crypto_engine.py` →
+`key_manager.py`, `metadata.py`, `errors.py`.
+
+---
+
+## Menjalankan Pengujian
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+Cakupan tes:
+
+| Tes | Yang diverifikasi |
+|---|---|
+| Roundtrip teks | Isi berkas identik setelah enkripsi → dekripsi |
+| Roundtrip biner 10 MB | Streaming chunk berjalan benar |
+| Berkas kosong | Berkas 0 byte tetap valid |
+| Kunci berpassphrase | PEM berheader `ENCRYPTED PRIVATE KEY`; tanpa passphrase ditolak |
+| Passphrase salah | Ditolak dengan `PassphraseSalah` |
+| Kunci berbeda | Dekripsi dengan kunci lain ditolak |
+| Berkas diubah | Satu byte diubah → `IntegritasGagal`, hasil setengah jadi dihapus |
+| Header diubah | Perubahan nama di header terdeteksi |
+| Bukan berkas `.enc` | Ditolak dengan `FormatTidakValid` |
+| Berkas tujuan ada | Tidak menimpa tanpa izin; `FileExistsError` |
+| Metadata & log | Durasi enkripsi/dekripsi tercatat, passphrase tidak bocor |
+| Hapus berkas asli | Hanya terjadi setelah verifikasi berhasil |
+
+Hasil yang diharapkan:
+
+```text
+Ran 17 tests in 1.374s
+
+OK
+```
+
+---
+
+## Pemecahan Masalah
+
+| Gejala | Penyebab & solusi |
+|---|---|
+| `ModuleNotFoundError: No module named 'cryptography'` | Jalankan `pip install -r requirements.txt` (pastikan virtualenv aktif) |
+| `No module named 'tkinter'` | Linux: `sudo apt install python3-tk`. Windows/macOS: pasang ulang Python dengan opsi Tcl/Tk |
+| `Passphrase salah. Sisa percobaan: 2.` | Ketik ulang passphrase. Setelah 3 kali perintah berhenti |
+| `Passphrase salah atau file kunci rusak.` | Pastikan file `.pem` tidak korup dan passphrase benar |
+| `Kunci privat tidak cocok dengan berkas .enc ini.` | File kunci bukan pasangan berkas `.enc` tersebut |
+| `Verifikasi gagal: berkas telah diubah/rusak...` | Berkas `.enc` termodifikasi/terpotong, atau kunci/passphrase salah |
+| `Berkas sudah ada: ... (gunakan --timpa)` | Tambahkan `--timpa` bila memang ingin menimpa |
+| `Berkas bukan berkas .enc yang valid.` | File yang dipilih bukan hasil enkripsi sistem ini |
+| `GetPassWarning: Can not control echo` | Muncul saat passphrase di-*pipe* (mis. untuk otomasi); pada terminal normal tidak muncul |
+| GUI tidak muncul | Pastikan ada lingkungan grafis (X11/Wayland); di server gunakan CLI |
+
+---
+
+## FAQ
+
+**Apakah berkas asli otomatis terhapus?**
+Tidak. Default-nya berkas asli dipertahankan. Gunakan `--hapus-asli` (CLI)
+atau centang opsi serupa di GUI; penghapusan hanya dilakukan setelah hasil
+enkripsi diverifikasi dan Anda mengonfirmasi.
+
+**Bisakah membuka `.enc` tanpa `kunci.pem`?**
+Tidak. Tanpa kunci privat dan passphrase yang benar, isi tidak dapat
+dipulihkan. Ini memang tujuan enkripsi.
+
+**Bisakah berkas didekripsi di komputer lain?**
+Bisa, dengan syarat membawa berkas `.enc`, file `kunci.pem`, dan mengetahui
+passphrase-nya. Metadata `.json` tidak wajib untuk dekripsi, tetapi ikut
+diperbarui bila ada.
+
+**Apakah file `kunci.pem` aman dibagikan?**
+Tidak. File itu berisi kunci privat. Perlakukan seperti password. Jika ingin
+memberi orang lain kemampuan membuka data, bagikan kunci secara aman atau
+buat kunci terpisah untuk mereka.
+
+**Bisakah mengenkripsi folder?**
+Belum. Kemas folder menjadi `.zip`/`.tar` terlebih dahulu, lalu enkripsi
+arsipnya.
+
+**Mengapa ada dua berkas (`.enc` dan `.json`)?**
+`.enc` berisi data terenkripsi, sedangkan `.json` menyimpan metadata yang
+mudah dibaca manusia untuk audit dan pencatatan durasi. Berkas `.json` dapat
+dihapus tanpa memengaruhi kemampuan dekripsi.
+
+**Apakah durasi enkripsi memengaruhi keamanan?**
+Tidak. Durasi hanya informasi performa. Keamanan ditentukan oleh kunci,
+nonce, dan tag autentikasi.
+
+**Bagaimana cara membuat cadangan yang benar?**
+Simpan `kunci.pem` di tempat aman (mis. password manager atau media offline),
+dan simpan passphrase secara terpisah. Uji dekripsi pada salinan berkas
+sebelum menghapus berkas asli.
+
+---
+
+## Lisensi
+
+Proyek contoh untuk keperluan pembelajaran. Silakan gunakan dan modifikasi
+sesuai kebutuhan.
