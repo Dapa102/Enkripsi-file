@@ -28,6 +28,11 @@ def format_ukuran(jumlah_byte: int) -> str:
     return f"{nilai:.2f} TB"
 
 
+def format_ukuran_detail(jumlah_byte: int) -> str:
+    """Ukuran mudah dibaca beserta jumlah byte persisnya."""
+    return f"{format_ukuran(jumlah_byte)} ({int(jumlah_byte)} byte)"
+
+
 def path_meta_default(berkas_enc) -> Path:
     """Lokasi metadata bawaan: ``namafile.enc.meta.json``."""
     return Path(str(berkas_enc) + ".meta.json")

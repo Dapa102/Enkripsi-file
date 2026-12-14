@@ -13,6 +13,10 @@ class PassphraseSalah(KunciTidakValid):
     """Passphrase yang dimasukkan tidak dapat membuka file kunci."""
 
 
+class UkuranTerlaluBesar(KesalahanSistemEnkripsi):
+    """Berkas masukan melebihi batas ukuran yang diizinkan."""
+
+
 class FormatTidakValid(KesalahanSistemEnkripsi):
     """File .enc tidak memiliki struktur yang diharapkan."""
 

@@ -2,6 +2,7 @@
 *.pem
 *.enc
 *.meta.json
+*.laporan.html
 riwayat.log
 
 # Python

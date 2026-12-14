@@ -18,12 +18,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import crypto_engine as mesin  # noqa: E402
 import key_manager  # noqa: E402
+import laporan  # noqa: E402
 import metadata  # noqa: E402
 from errors import (  # noqa: E402
     FormatTidakValid,
     IntegritasGagal,
     KunciTidakValid,
     PassphraseSalah,
+    UkuranTerlaluBesar,
 )
 
 
@@ -116,6 +118,63 @@ class SistemEnkripsiTest(unittest.TestCase):
         hasil = folder / "kosong.hasil"
         mesin.dekripsi_berkas(enc, hasil, self.kunci)
         self.assertEqual(hasil.read_bytes(), b"")
+
+    def _berkas_ukuran(self, path: Path, ukuran: int) -> None:
+        """Buat berkas sparse dengan ukuran tepat ``ukuran`` byte."""
+        with open(path, "wb") as berkas:
+            berkas.truncate(ukuran)
+
+    def test_berkas_melebihi_batas_ditolak(self):
+        folder = self._folder()
+        asli = folder / "terlalu-besar.bin"
+        self._berkas_ukuran(asli, mesin.BATAS_UKURAN_BYTES + 1)
+        enc = folder / "terlalu-besar.bin.enc"
+
+        with self.assertRaises(UkuranTerlaluBesar):
+            mesin.enkripsi_berkas(asli, enc, self.kunci)
+
+        self.assertFalse(enc.exists(), "berkas .enc tidak boleh terbentuk")
+        self.assertFalse(
+            laporan.path_laporan_default(enc).exists(),
+            "laporan tidak boleh terbentuk saat enkripsi ditolak",
+        )
+
+    def test_berkas_tepat_batas_diterima(self):
+        folder = self._folder()
+        asli = folder / "pas-batas.bin"
+        self._berkas_ukuran(asli, mesin.BATAS_UKURAN_BYTES)
+        enc = folder / "pas-batas.bin.enc"
+
+        hasil = mesin.enkripsi_berkas(asli, enc, self.kunci)
+        self.assertEqual(hasil.ukuran_bytes, mesin.BATAS_UKURAN_BYTES)
+        self.assertTrue(enc.is_file())
+
+    def test_laporan_html_dibuat_setelah_enkripsi(self):
+        folder = self._folder()
+        asli = folder / "laporan.txt"
+        asli.write_text("isi untuk laporan\n" * 10, encoding="utf-8")
+        enc = folder / "laporan.txt.enc"
+        path_laporan = folder / "laporan.txt.enc.laporan.html"
+
+        hasil = mesin.enkripsi_berkas(
+            asli,
+            enc,
+            self.kunci,
+            path_meta=str(metadata.path_meta_default(enc)),
+            path_laporan=str(path_laporan),
+        )
+
+        self.assertTrue(path_laporan.is_file())
+        self.assertEqual(hasil.path_laporan, str(path_laporan))
+        isi = path_laporan.read_text(encoding="utf-8")
+        for teks in (
+            "Laporan Enkripsi Berkas",
+            "BERHASIL",
+            hasil.sha256,
+            "RSA-3072",
+            metadata.format_ukuran(asli.stat().st_size),
+        ):
+            self.assertIn(teks, isi)
 
     # ------------------------------------------------------------------
     # Integritas & kunci

@@ -35,14 +35,21 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+import laporan
 import metadata
-from errors import FormatTidakValid, IntegritasGagal, KunciTidakValid
+from errors import (
+    FormatTidakValid,
+    IntegritasGagal,
+    KunciTidakValid,
+    UkuranTerlaluBesar,
+)
 
 MAGIC = b"ENCFILE1"
 VERSI = 1
 NONCE_BYTE = 12
 TAG_BYTE = 16
 CHUNK_DEFAULT = 1024 * 1024
+BATAS_UKURAN_BYTES = 20 * 1024 * 1024  # 20 MiB, batas berkas yang dienkripsi
 ALGORITMA_KUNCI = "RSA-{bit}-OAEP-SHA256"
 ALGORITMA_ISI = "AES-256-GCM"
 
@@ -62,6 +69,7 @@ class HasilOperasi:
     sha256: str
     path_meta: Optional[str] = None
     path_log: Optional[str] = None
+    path_laporan: Optional[str] = None
     bit_kunci: int = 0
     durasi_enkripsi_detik: Optional[float] = None
 
@@ -216,18 +224,28 @@ def enkripsi_berkas(
     chunk_size: int = CHUNK_DEFAULT,
     path_meta=None,
     path_log=None,
+    path_laporan=None,
     progres: Progres = None,
 ) -> HasilOperasi:
     """Enkripsi ``berkas_masuk`` menjadi ``berkas_keluar`` (.enc).
 
-    ``path_meta`` dan ``path_log`` bersifat opsional; bila diisi, metadata
-    JSON dan baris log ditulis setelah enkripsi berhasil.
+    ``path_meta``, ``path_log``, dan ``path_laporan`` bersifat opsional; bila
+    diisi, metadata JSON, baris log, dan laporan HTML ditulis setelah enkripsi
+    berhasil.
     """
     masuk = Path(berkas_masuk)
     keluar = Path(berkas_keluar)
 
     if not masuk.is_file():
         raise FileNotFoundError(f"Berkas sumber tidak ditemukan: {masuk}")
+
+    ukuran = masuk.stat().st_size
+    if ukuran > BATAS_UKURAN_BYTES:
+        raise UkuranTerlaluBesar(
+            f"Ukuran berkas {metadata.format_ukuran_detail(ukuran)} melebihi "
+            f"batas {metadata.format_ukuran_detail(BATAS_UKURAN_BYTES)}."
+        )
+
     if keluar.exists():
         raise FileExistsError(f"Berkas tujuan sudah ada: {keluar}")
     if masuk.resolve() == keluar.resolve():
@@ -236,7 +254,6 @@ def enkripsi_berkas(
         raise ValueError("Ukuran chunk harus lebih dari 0 byte.")
 
     keluar.parent.mkdir(parents=True, exist_ok=True)
-    ukuran = masuk.stat().st_size
     bit = kunci_privat.key_size
     aes_key = os.urandom(32)
     nonce = os.urandom(NONCE_BYTE)
@@ -333,6 +350,11 @@ def enkripsi_berkas(
             hasil.throughput_mbps,
         )
         hasil.path_log = str(path_log)
+
+    if path_laporan:
+        hasil.path_laporan = str(
+            laporan.buat_laporan_html(hasil, kunci_privat, path_laporan)
+        )
 
     return hasil
 

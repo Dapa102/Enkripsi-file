@@ -9,6 +9,7 @@ Jalankan dengan::
 from __future__ import annotations
 
 import queue
+import shutil
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -16,6 +17,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import crypto_engine as mesin
 import key_manager
+import laporan
 import metadata
 from errors import KesalahanSistemEnkripsi
 
@@ -33,6 +35,7 @@ class Aplikasi(tk.Tk):
         self._antrean: queue.Queue = queue.Queue()
         self._sibuk = False
         self._tombols: list[ttk.Button] = []
+        self._laporan_terakhir: Path | None = None
 
         self._siapkan_gaya()
         self._bangun_ui()
@@ -196,18 +199,31 @@ class Aplikasi(tk.Tk):
         ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 2))
         ttk.Label(
             tab,
-            text="Hasil: <nama berkas>.enc + <nama berkas>.enc.meta.json di folder yang sama.",
+            text=(
+                "Hasil: <nama berkas>.enc + .meta.json + laporan .html. "
+                f"Maksimal {metadata.format_ukuran(mesin.BATAS_UKURAN_BYTES)} per berkas."
+            ),
             style="Petunjuk.TLabel",
         ).grid(row=4, column=0, columnspan=3, sticky="w", pady=(0, 14))
 
+        aksi = ttk.Frame(tab)
+        aksi.grid(row=5, column=0, columnspan=3, sticky="w")
         tombol = ttk.Button(
-            tab,
+            aksi,
             text="Enkripsi Berkas",
             style="Aksi.TButton",
             command=self._enkripsi,
         )
-        tombol.grid(row=5, column=0, columnspan=2, sticky="w")
+        tombol.pack(side="left")
         self._tombols.append(tombol)
+
+        self.tombol_laporan = ttk.Button(
+            aksi,
+            text="Unduh Laporan (HTML)",
+            command=self._unduh_laporan,
+            state="disabled",
+        )
+        self.tombol_laporan.pack(side="left", padx=(8, 0))
         return tab
 
     def _tab_dekripsi(self, induk) -> ttk.Frame:
@@ -425,6 +441,16 @@ class Aplikasi(tk.Tk):
                 "Perhatian", "Pilih berkas yang akan dienkripsi.", parent=self
             )
             return
+        ukuran = sumber.stat().st_size
+        if ukuran > mesin.BATAS_UKURAN_BYTES:
+            messagebox.showwarning(
+                "Berkas terlalu besar",
+                f"Ukuran berkas {metadata.format_ukuran_detail(ukuran)} melebihi "
+                f"batas {metadata.format_ukuran_detail(mesin.BATAS_UKURAN_BYTES)}.\n\n"
+                "Pilih berkas yang lebih kecil untuk dienkripsi.",
+                parent=self,
+            )
+            return
         if not kunci_path:
             messagebox.showwarning("Perhatian", "Tentukan file kunci.", parent=self)
             return
@@ -455,6 +481,9 @@ class Aplikasi(tk.Tk):
             return
 
         meta_path = metadata.path_meta_default(tujuan)
+        laporan_path = laporan.path_laporan_default(tujuan)
+        self._laporan_terakhir = None
+        self.tombol_laporan.configure(state="disabled")
 
         def kerja():
             kunci = key_manager.muat_kunci(kunci_path, passphrase)
@@ -464,6 +493,7 @@ class Aplikasi(tk.Tk):
                 kunci,
                 path_meta=str(meta_path),
                 path_log=LOG,
+                path_laporan=str(laporan_path),
                 progres=self._progres,
             )
             if hapus:
@@ -537,6 +567,43 @@ class Aplikasi(tk.Tk):
     # Hasil
     # ------------------------------------------------------------------
 
+    def _unduh_laporan(self) -> None:
+        """Simpan salinan laporan HTML ke lokasi pilihan pengguna."""
+        if not (self._laporan_terakhir and self._laporan_terakhir.is_file()):
+            self.tombol_laporan.configure(state="disabled")
+            messagebox.showwarning(
+                "Perhatian",
+                "Belum ada laporan. Enkripsi berkas terlebih dahulu.",
+                parent=self,
+            )
+            return
+
+        tujuan = filedialog.asksaveasfilename(
+            parent=self,
+            title="Unduh laporan hasil enkripsi",
+            defaultextension=".html",
+            initialfile=self._laporan_terakhir.name,
+            filetypes=[("Laporan HTML", "*.html"), ("Semua berkas", "*.*")],
+        )
+        if not tujuan:
+            return
+
+        try:
+            shutil.copyfile(self._laporan_terakhir, tujuan)
+        except OSError as kesalahan:
+            messagebox.showerror(
+                "Gagal",
+                f"Laporan tidak dapat disimpan:\n{kesalahan}",
+                parent=self,
+            )
+            return
+
+        messagebox.showinfo(
+            "Laporan disimpan",
+            f"Laporan berhasil diunduh ke:\n{tujuan}",
+            parent=self,
+        )
+
     def _tampilkan_hasil(self, hasil) -> None:
         if isinstance(hasil, dict) and hasil.get("jenis") == "kunci":
             teks = (
@@ -575,9 +642,19 @@ class Aplikasi(tk.Tk):
             )
         if hasil.path_meta:
             baris.append(f"Metadata     : {hasil.path_meta}")
+        if hasil.path_laporan:
+            baris.append(f"Laporan      : {hasil.path_laporan}")
+            self._laporan_terakhir = Path(hasil.path_laporan)
+            if self._laporan_terakhir.is_file():
+                self.tombol_laporan.configure(state="normal")
         if hasil.path_log:
             baris.append(f"Log          : {hasil.path_log}")
 
+        baris.append("")
+        baris.append(
+            "Laporan HTML dapat disimpan/diunduh lewat tombol "
+            "'Unduh Laporan (HTML)'."
+        )
         messagebox.showinfo("Selesai", "\n".join(baris), parent=self)
 
 

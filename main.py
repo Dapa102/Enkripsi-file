@@ -17,8 +17,14 @@ from pathlib import Path
 
 import crypto_engine as mesin
 import key_manager
+import laporan
 import metadata
-from errors import KesalahanSistemEnkripsi, KunciTidakValid, PassphraseSalah
+from errors import (
+    KesalahanSistemEnkripsi,
+    KunciTidakValid,
+    PassphraseSalah,
+    UkuranTerlaluBesar,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -141,6 +147,13 @@ def cmd_enkripsi(args) -> None:
     if not sumber.is_file():
         raise FileNotFoundError(f"Berkas sumber tidak ditemukan: {sumber}")
 
+    ukuran = sumber.stat().st_size
+    if ukuran > mesin.BATAS_UKURAN_BYTES:
+        raise UkuranTerlaluBesar(
+            f"Ukuran berkas {metadata.format_ukuran_detail(ukuran)} melebihi "
+            f"batas {metadata.format_ukuran_detail(mesin.BATAS_UKURAN_BYTES)}."
+        )
+
     tujuan = Path(args.keluaran) if args.keluaran else Path(str(sumber) + ".enc")
     if tujuan.resolve() == sumber.resolve():
         raise ValueError("Berkas hasil tidak boleh menimpa berkas sumber.")
@@ -149,6 +162,11 @@ def cmd_enkripsi(args) -> None:
     kunci = _muat_kunci(args.kunci)
     chunk_size = max(1, int(args.chunk_mb * 1024 * 1024))
     path_meta = metadata.path_meta_default(tujuan)
+    path_laporan = (
+        Path(args.laporan)
+        if args.laporan
+        else laporan.path_laporan_default(tujuan)
+    )
 
     progres = _ProgresTerminal("Mengenkripsi")
     try:
@@ -159,6 +177,7 @@ def cmd_enkripsi(args) -> None:
             chunk_size=chunk_size,
             path_meta=str(path_meta),
             path_log=args.log,
+            path_laporan=str(path_laporan),
             progres=progres,
         )
     finally:
@@ -180,6 +199,8 @@ def cmd_enkripsi(args) -> None:
     print(f"  SHA-256 asli      : {hasil.sha256}")
     if hasil.path_meta:
         print(f"  Metadata          : {hasil.path_meta}")
+    if hasil.path_laporan:
+        print(f"  Laporan           : {hasil.path_laporan}")
     if hasil.path_log:
         print(f"  Log               : {hasil.path_log}")
 
@@ -328,6 +349,10 @@ def _buat_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--log", default=metadata.LOG_DEFAULT, help="lokasi file log (default: riwayat.log)"
+    )
+    p.add_argument(
+        "--laporan",
+        help="lokasi laporan HTML hasil enkripsi (default: <berkas>.enc.laporan.html)",
     )
     p.set_defaults(fungsi=cmd_enkripsi)
 

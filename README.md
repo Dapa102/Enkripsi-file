@@ -39,12 +39,14 @@ Tersedia dua antarmuka:
 | Enkripsi hibrida | Isi berkas dengan **AES-256-GCM**, kunci AES dibungkus **RSA-3072-OAEP-SHA256** |
 | Kunci `.pem` berpassphrase | Kunci privat disimpan sebagai PKCS#8 terenkripsi (`BestAvailableEncryption`) dengan izin file `0600` |
 | Deteksi manipulasi | Tag GCM + SHA-256 memastikan berkas tidak diubah; header (nama, ukuran, algoritma, chunk) ikut diautentikasi |
-| Streaming | Diproses per chunk (default 1 MB), aman untuk berkas besar tanpa memuat seluruh isi ke memori |
+| Streaming | Diproses per chunk (default 1 MB) tanpa memuat seluruh isi ke memori, hingga batas 20 MiB |
+| Batas ukuran | Berkas yang dienkripsi maksimal **20 MiB** (20.971.520 byte); berkas lebih besar ditolak sebelum proses dimulai |
+| Laporan HTML | Setelah enkripsi berhasil, dibuat laporan `.html` mandiri (status, hash, algoritma, fingerprint kunci) yang dapat disimpan/diunduh |
 | Pencatatan durasi | Durasi & throughput muncul di console, header `.enc`, metadata `.json`, dan `riwayat.log` |
 | Metadata terpisah | Satu berkas `namafile.enc.meta.json` yang diperbarui saat dekripsi |
 | CLI + GUI | Terminal dan antarmuka Tkinter berbagi mesin yang sama |
 | Hapus berkas asli (opsional) | Nonaktif secara default; bila diminta, berkas asli baru dihapus **setelah** hasil enkripsi diverifikasi |
-| Uji otomatis | 17 tes `unittest` mencakup roundtrip, passphrase salah, kunci salah, berkas diubah, metadata, dan log |
+| Uji otomatis | 20 tes `unittest` mencakup roundtrip, batas ukuran, laporan, passphrase salah, kunci salah, berkas diubah, metadata, dan log |
 
 ---
 
@@ -91,7 +93,7 @@ Tiga langkah inti: buat kunci, enkripsi, dekripsi.
 # 1) Buat kunci.pem (passphrase diminta dua kali, minimal 8 karakter)
 python3 main.py buat-kunci --keluaran kunci.pem
 
-# 2) Enkripsi berkas -> laporan.pdf.enc + laporan.pdf.enc.meta.json
+# 2) Enkripsi berkas -> laporan.pdf.enc + .meta.json + laporan .html
 python3 main.py enkripsi laporan.pdf --kunci kunci.pem
 
 # 3) Dekripsi kembali -> laporan.pdf di folder yang sama
@@ -109,6 +111,7 @@ Contoh keluaran enkripsi:
   Throughput        : 188.04 MB/s
   SHA-256 asli      : e22a40fb1b2e24a00856993a922c035eea6bd34d5f87f026b1bd0b285755c328
   Metadata          : /home/user/laporan.pdf.enc.meta.json
+  Laporan           : /home/user/laporan.pdf.enc.laporan.html
   Log               : riwayat.log
 ```
 
@@ -166,12 +169,28 @@ python3 main.py enkripsi laporan.pdf --kunci kunci.pem
 | `--hapus-asli` | mati | Tawarkan hapus berkas asli setelah verifikasi |
 | `--timpa` | mati | Timpa berkas hasil bila sudah ada |
 | `--log` | `riwayat.log` | Lokasi log riwayat |
+| `--laporan` | `<berkas>.enc.laporan.html` | Lokasi laporan HTML hasil enkripsi |
 
 - Berkas asli **tidak dihapus** secara default.
-- Metadata JSON ditulis otomatis di samping berkas hasil.
+- Berkas yang lebih besar dari **20 MiB (20.971.520 byte)** ditolak sebelum
+  passphrase diminta; tidak ada berkas `.enc` yang terbentuk.
+- Metadata JSON dan laporan HTML ditulis otomatis di samping berkas hasil.
 - Jika `--hapus-asli` dipakai, sistem menanyakan konfirmasi `y/N`, lalu
   **mendekripsi uji** hasil enkripsi untuk memastikan tag GCM dan SHA-256
   cocok. Berkas asli hanya dihapus bila verifikasi berhasil.
+
+#### Laporan hasil enkripsi
+
+Setiap enkripsi yang berhasil menghasilkan satu berkas HTML mandiri, misalnya
+`laporan.pdf.enc.laporan.html`. Laporan berisi status **BERHASIL**, nama dan
+ukuran berkas, durasi, throughput, SHA-256 isi asli, algoritma, serta
+fingerprint kunci publik.
+
+- Buka laporan di peramban, lalu gunakan **Cetak → Simpan sebagai PDF** bila
+  membutuhkan PDF.
+- Di CLI, lokasi laporan dapat diubah dengan `--laporan hasil/laporan.html`.
+- Di GUI, tombol **Unduh Laporan (HTML)** menyimpan salinan laporan ke lokasi
+  pilihan Anda setelah enkripsi selesai.
 
 ### `dekripsi`
 
@@ -335,8 +354,8 @@ Passphrase, kunci, dan isi berkas **tidak pernah** dicatat ke log.
 ### Mengapa hibrida?
 
 RSA hanya dapat mengenkripsi data sangat pendek (untuk RSA-3072-OAEP-SHA256
-maksimal sekitar 318 byte). Berkas berukuran kilobyte sampai gigabyte tidak
-mungkin dienkripsi langsung dengan RSA. Karena itu digunakan pendekatan
+maksimal sekitar 318 byte). Berkas berukuran kilobyte sampai puluhan megabyte
+tidak mungkin dienkripsi langsung dengan RSA. Karena itu digunakan pendekatan
 hibrida:
 
 1. Kunci AES-256 dan nonce 12 byte dibuat **acak untuk setiap berkas**.
@@ -413,6 +432,9 @@ Throughput dihitung sebagai `ukuran / durasi` dalam MB/s (1 MB = 1024×1024 B).
 
 ### Batasan penting
 
+- **Ukuran berkas yang dienkripsi dibatasi 20 MiB (20.971.520 byte).**
+  Berkas yang lebih besar ditolak sebelum proses dimulai; ubah
+  `BATAS_UKURAN_BYTES` di `crypto_engine.py` bila batas perlu berbeda.
 - **Passphrase atau `kunci.pem` hilang = data hilang permanen.** Tidak ada
   backdoor atau mekanisme pemulihan. Selalu buat cadangan kunci.
 - Model kunci adalah **satu pengguna**: satu kunci privat dipakai untuk
@@ -438,18 +460,19 @@ Throughput dihitung sebagai `ukuran / durasi` dalam MB/s (1 MB = 1024×1024 B).
 sistem-enkripsi-file/
 ├── main.py              # CLI: buat-kunci, info-kunci, enkripsi, dekripsi
 ├── gui.py               # GUI Tkinter (3 tab)
-├── crypto_engine.py     # Format .enc, streaming AES-GCM, RSA-OAEP, timing
+├── crypto_engine.py     # Format .enc, streaming AES-GCM, RSA-OAEP, batas 20 MiB, timing
 ├── key_manager.py       # Pembuatan/pemuatan kunci PEM berpassphrase
+├── laporan.py           # Laporan HTML hasil enkripsi (bisa disimpan/diunduh)
 ├── metadata.py          # Metadata JSON atomik + log riwayat
 ├── errors.py            # Exception khusus dengan pesan berbahasa Indonesia
 ├── requirements.txt     # cryptography>=41.0
 ├── README.md
 └── tests/
-    └── test_sistem.py   # 17 tes unittest
+    └── test_sistem.py   # 20 tes unittest
 ```
 
 Alur dependensi: `main.py` dan `gui.py` → `crypto_engine.py` →
-`key_manager.py`, `metadata.py`, `errors.py`.
+`laporan.py`, `key_manager.py`, `metadata.py`, `errors.py`.
 
 ---
 
@@ -466,6 +489,8 @@ Cakupan tes:
 | Roundtrip teks | Isi berkas identik setelah enkripsi → dekripsi |
 | Roundtrip biner 10 MB | Streaming chunk berjalan benar |
 | Berkas kosong | Berkas 0 byte tetap valid |
+| Batas ukuran | 20 MiB diterima; 20 MiB + 1 byte ditolak tanpa membuat `.enc` |
+| Laporan HTML | Berisi status BERHASIL, SHA-256, dan algoritma; tidak memuat passphrase |
 | Kunci berpassphrase | PEM berheader `ENCRYPTED PRIVATE KEY`; tanpa passphrase ditolak |
 | Passphrase salah | Ditolak dengan `PassphraseSalah` |
 | Kunci berbeda | Dekripsi dengan kunci lain ditolak |
@@ -479,7 +504,7 @@ Cakupan tes:
 Hasil yang diharapkan:
 
 ```text
-Ran 17 tests in 1.374s
+Ran 20 tests in 1.374s
 
 OK
 ```
