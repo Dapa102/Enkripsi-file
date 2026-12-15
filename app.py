@@ -168,7 +168,7 @@ def _tombol_unduh(path, label: str, key: str, mime: str) -> None:
         file_name=berkas.name,
         mime=mime,
         key=key,
-        use_container_width=True,
+        width="stretch",
     )
 
 
@@ -371,7 +371,7 @@ def _tab_dashboard() -> None:
             }
             for baris in reversed(terpilih[-200:])
         ]
-        st.dataframe(tabel, hide_index=True, use_container_width=True)
+        st.dataframe(tabel, hide_index=True, width="stretch")
         if len(terpilih) > 200:
             st.caption("Menampilkan 200 operasi terbaru pada filter ini.")
     else:
@@ -408,7 +408,7 @@ def _tab_dashboard() -> None:
         }
         for item in ditampilkan
     ]
-    st.dataframe(tabel_berkas, hide_index=True, use_container_width=True)
+    st.dataframe(tabel_berkas, hide_index=True, width="stretch")
 
     with st.expander("Unduh berkas dari folder keluaran"):
         pilihan = st.multiselect(
@@ -428,7 +428,7 @@ def _tab_dashboard() -> None:
                         file_name=item.nama,
                         mime="application/octet-stream",
                         key=f"dash_dl_{indeks}",
-                        use_container_width=True,
+                        width="stretch",
                     )
 
         total = sum(item.ukuran for item in berkas)
@@ -457,7 +457,7 @@ def _tab_dashboard() -> None:
                     file_name=siap[1],
                     mime="application/zip",
                     key="dash_dl_zip",
-                    use_container_width=True,
+                    width="stretch",
                 )
 
 
@@ -616,7 +616,7 @@ def _render_hasil_kunci() -> None:
                 file_name=data["nama_publik"],
                 mime="application/x-pem-file",
                 key="dl_kunci_publik",
-                use_container_width=True,
+                width="stretch",
             )
         with unduh2:
             st.download_button(
@@ -625,7 +625,7 @@ def _render_hasil_kunci() -> None:
                 file_name=data["nama_privat"],
                 mime="application/x-pem-file",
                 key="dl_kunci_privat",
-                use_container_width=True,
+                width="stretch",
             )
 
         st.warning(
@@ -670,7 +670,7 @@ def _tab_enkripsi() -> None:
 
     baris, kesalahan = _baris_tabel_unggahan(uploads or [], untuk_dekripsi=False)
     if baris:
-        st.dataframe(baris, hide_index=True, use_container_width=True)
+        st.dataframe(baris, hide_index=True, width="stretch")
     for pesan in kesalahan:
         st.error(pesan)
 
@@ -939,7 +939,7 @@ def _tab_dekripsi() -> None:
     )
     baris, kesalahan = _baris_tabel_unggahan(uploads or [], untuk_dekripsi=True)
     if baris:
-        st.dataframe(baris, hide_index=True, use_container_width=True)
+        st.dataframe(baris, hide_index=True, width="stretch")
     for pesan in kesalahan:
         st.error(pesan)
 

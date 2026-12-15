@@ -60,7 +60,7 @@ Tersedia dua antarmuka:
 
 - **Python 3.10+** (diuji dengan Python 3.12)
 - [`cryptography`](https://cryptography.io/) >= 41
-- [`streamlit`](https://streamlit.io/) >= 1.31 (untuk antarmuka web)
+- [`streamlit`](https://streamlit.io/) >= 1.49 (untuk antarmuka web)
 
 ---
 
@@ -463,7 +463,7 @@ sistem-enkripsi-file/
 ├── errors.py            # Exception khusus dengan pesan berbahasa Indonesia
 ├── .streamlit/
 │   └── config.toml      # Tema Streamlit + batas unggahan server
-├── requirements.txt     # cryptography>=41.0, streamlit>=1.31
+├── requirements.txt     # cryptography>=41.0, streamlit>=1.49
 ├── README.md
 ├── keluaran/            # (dibuat otomatis) berkas hasil dari antarmuka web
 └── tests/
