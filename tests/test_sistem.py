@@ -18,7 +18,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import crypto_engine as mesin  # noqa: E402
 import key_manager  # noqa: E402
-import laporan  # noqa: E402
 import metadata  # noqa: E402
 from errors import (  # noqa: E402
     FormatTidakValid,
@@ -35,8 +34,10 @@ class SistemEnkripsiTest(unittest.TestCase):
         cls._tmp_akar = tempfile.TemporaryDirectory()
         cls.akar = Path(cls._tmp_akar.name)
         cls.kunci_path = cls.akar / "kunci.pem"
+        cls.publik_path = cls.akar / "kunci.pub.pem"
         cls.passphrase = "passphrase-uji-123"
         cls.kunci = key_manager.buat_kunci(cls.kunci_path, cls.passphrase)
+        cls.kunci_publik = key_manager.muat_kunci_publik(cls.publik_path)
 
     @classmethod
     def tearDownClass(cls):
@@ -49,11 +50,30 @@ class SistemEnkripsiTest(unittest.TestCase):
     # Kunci
     # ------------------------------------------------------------------
 
-    def test_file_kunci_terlindungi_passphrase(self):
-        isi = self.kunci_path.read_text()
-        self.assertTrue(isi.startswith("-----BEGIN ENCRYPTED PRIVATE KEY-----"))
-        self.assertIn("ENCRYPTED PRIVATE KEY", isi)
-        # Tanpa passphrase, kunci harus menolak dibuka.
+    def test_pasangan_kunci_dibuat(self):
+        self.assertTrue(self.kunci_path.is_file())
+        self.assertTrue(self.publik_path.is_file())
+
+        privat = self.kunci_path.read_text()
+        publik = self.publik_path.read_text()
+        self.assertTrue(
+            privat.startswith("-----BEGIN ENCRYPTED PRIVATE KEY-----")
+        )
+        self.assertTrue(publik.startswith("-----BEGIN PUBLIC KEY-----"))
+        self.assertNotIn("PRIVATE", publik)
+
+        mode_privat = self.kunci_path.stat().st_mode & 0o777
+        mode_publik = self.publik_path.stat().st_mode & 0o777
+        self.assertEqual(mode_privat, 0o600)
+        self.assertEqual(mode_publik, 0o644)
+
+    def test_fingerprint_publik_dan_privat_sama(self):
+        self.assertEqual(
+            key_manager.fingerprint_sha256(self.kunci),
+            key_manager.fingerprint_sha256(self.kunci_publik),
+        )
+
+    def test_file_kunci_privat_terlindungi_passphrase(self):
         with self.assertRaises(PassphraseSalah):
             key_manager.muat_kunci(self.kunci_path, "")
 
@@ -72,6 +92,45 @@ class SistemEnkripsiTest(unittest.TestCase):
             key_manager.fingerprint_sha256(kunci_lagi),
         )
 
+    def test_muat_kunci_publik_menolak_kunci_privat(self):
+        with self.assertRaises(KunciTidakValid):
+            key_manager.muat_kunci_publik(self.kunci_path)
+
+    def test_path_publik(self):
+        self.assertEqual(
+            key_manager.path_publik("kunci.pem"),
+            Path("kunci.pub.pem"),
+        )
+        self.assertEqual(
+            key_manager.path_publik("data.pem"),
+            Path("data.pub.pem"),
+        )
+        self.assertEqual(
+            key_manager.path_publik("data.key"),
+            Path("data.key.pub.pem"),
+        )
+
+    def test_ekspor_publik_dari_privat_lama(self):
+        folder = self._folder()
+        tujuan = folder / "lama.pub.pem"
+        hasil = key_manager.ekspor_kunci_publik(
+            self.kunci_path, self.passphrase, path_keluar=tujuan
+        )
+        self.assertEqual(hasil, tujuan)
+        self.assertEqual(
+            key_manager.fingerprint_sha256(
+                key_manager.muat_kunci_publik(tujuan)
+            ),
+            key_manager.fingerprint_sha256(self.kunci),
+        )
+
+    def test_tidak_menimpa_pasangan_kunci(self):
+        folder = self._folder()
+        privat = folder / "baru.pem"
+        key_manager.buat_kunci(privat, "passphrase-baru-123")
+        with self.assertRaises(FileExistsError):
+            key_manager.buat_kunci(privat, "passphrase-baru-123")
+
     # ------------------------------------------------------------------
     # Roundtrip
     # ------------------------------------------------------------------
@@ -81,7 +140,7 @@ class SistemEnkripsiTest(unittest.TestCase):
         asli = folder / "catatan.txt"
         asli.write_text("Halo dunia!\n" * 5000, encoding="utf-8")
         enc = folder / "catatan.txt.enc"
-        hasil_enc = mesin.enkripsi_berkas(asli, enc, self.kunci)
+        hasil_enc = mesin.enkripsi_berkas(asli, enc, self.kunci_publik)
 
         self.assertTrue(enc.is_file())
         self.assertEqual(hasil_enc.ukuran_bytes, asli.stat().st_size)
@@ -94,13 +153,24 @@ class SistemEnkripsiTest(unittest.TestCase):
             hasil_dek.read_bytes(), asli.read_bytes(), "isi hasil dekripsi berbeda"
         )
 
+    def test_enkripsi_dengan_objek_privat_tetap_dinormalisasi(self):
+        folder = self._folder()
+        asli = folder / "normal.txt"
+        asli.write_text("normalisasi kunci", encoding="utf-8")
+        enc = folder / "normal.txt.enc"
+        mesin.enkripsi_berkas(asli, enc, self.kunci)
+
+        hasil = folder / "normal.hasil"
+        mesin.dekripsi_berkas(enc, hasil, self.kunci)
+        self.assertEqual(hasil.read_bytes(), asli.read_bytes())
+
     def test_roundtrip_berkas_biner_10mb(self):
         folder = self._folder()
         data = os.urandom(10 * 1024 * 1024)
         asli = folder / "besar.bin"
         asli.write_bytes(data)
         enc = folder / "besar.bin.enc"
-        mesin.enkripsi_berkas(asli, enc, self.kunci)
+        mesin.enkripsi_berkas(asli, enc, self.kunci_publik)
 
         hasil = folder / "besar.bin.hasil"
         mesin.dekripsi_berkas(enc, hasil, self.kunci)
@@ -112,7 +182,7 @@ class SistemEnkripsiTest(unittest.TestCase):
         asli = folder / "kosong.txt"
         asli.write_bytes(b"")
         enc = folder / "kosong.txt.enc"
-        hasil_enc = mesin.enkripsi_berkas(asli, enc, self.kunci)
+        hasil_enc = mesin.enkripsi_berkas(asli, enc, self.kunci_publik)
         self.assertEqual(hasil_enc.ukuran_bytes, 0)
 
         hasil = folder / "kosong.hasil"
@@ -131,13 +201,9 @@ class SistemEnkripsiTest(unittest.TestCase):
         enc = folder / "terlalu-besar.bin.enc"
 
         with self.assertRaises(UkuranTerlaluBesar):
-            mesin.enkripsi_berkas(asli, enc, self.kunci)
+            mesin.enkripsi_berkas(asli, enc, self.kunci_publik)
 
         self.assertFalse(enc.exists(), "berkas .enc tidak boleh terbentuk")
-        self.assertFalse(
-            laporan.path_laporan_default(enc).exists(),
-            "laporan tidak boleh terbentuk saat enkripsi ditolak",
-        )
 
     def test_berkas_tepat_batas_diterima(self):
         folder = self._folder()
@@ -145,36 +211,9 @@ class SistemEnkripsiTest(unittest.TestCase):
         self._berkas_ukuran(asli, mesin.BATAS_UKURAN_BYTES)
         enc = folder / "pas-batas.bin.enc"
 
-        hasil = mesin.enkripsi_berkas(asli, enc, self.kunci)
+        hasil = mesin.enkripsi_berkas(asli, enc, self.kunci_publik)
         self.assertEqual(hasil.ukuran_bytes, mesin.BATAS_UKURAN_BYTES)
         self.assertTrue(enc.is_file())
-
-    def test_laporan_html_dibuat_setelah_enkripsi(self):
-        folder = self._folder()
-        asli = folder / "laporan.txt"
-        asli.write_text("isi untuk laporan\n" * 10, encoding="utf-8")
-        enc = folder / "laporan.txt.enc"
-        path_laporan = folder / "laporan.txt.enc.laporan.html"
-
-        hasil = mesin.enkripsi_berkas(
-            asli,
-            enc,
-            self.kunci,
-            path_meta=str(metadata.path_meta_default(enc)),
-            path_laporan=str(path_laporan),
-        )
-
-        self.assertTrue(path_laporan.is_file())
-        self.assertEqual(hasil.path_laporan, str(path_laporan))
-        isi = path_laporan.read_text(encoding="utf-8")
-        for teks in (
-            "Laporan Enkripsi Berkas",
-            "BERHASIL",
-            hasil.sha256,
-            "RSA-3072",
-            metadata.format_ukuran(asli.stat().st_size),
-        ):
-            self.assertIn(teks, isi)
 
     # ------------------------------------------------------------------
     # Integritas & kunci
@@ -185,7 +224,7 @@ class SistemEnkripsiTest(unittest.TestCase):
         asli = folder / "rahasia.bin"
         asli.write_bytes(os.urandom(4096))
         enc = folder / "rahasia.bin.enc"
-        mesin.enkripsi_berkas(asli, enc, self.kunci)
+        mesin.enkripsi_berkas(asli, enc, self.kunci_publik)
 
         data = bytearray(enc.read_bytes())
         posisi = len(data) // 2
@@ -202,7 +241,7 @@ class SistemEnkripsiTest(unittest.TestCase):
         asli = folder / "data.txt"
         asli.write_text("isi data", encoding="utf-8")
         enc = folder / "data.txt.enc"
-        mesin.enkripsi_berkas(asli, enc, self.kunci)
+        mesin.enkripsi_berkas(asli, enc, self.kunci_publik)
 
         data = bytearray(enc.read_bytes())
         # Offset 8 (magic) + 6 (versi/flag/bit/panjang nama) = awal nama.
@@ -214,11 +253,13 @@ class SistemEnkripsiTest(unittest.TestCase):
 
     def test_kunci_berbeda_ditolak(self):
         folder = self._folder()
-        kunci_lain = key_manager.buat_kunci(folder / "lain.pem", "passphrase-lain-456")
+        kunci_lain = key_manager.buat_kunci(
+            folder / "lain.pem", "passphrase-lain-456", bit=2048
+        )
         asli = folder / "data.txt"
         asli.write_text("data uji", encoding="utf-8")
         enc = folder / "data.txt.enc"
-        mesin.enkripsi_berkas(asli, enc, self.kunci)
+        mesin.enkripsi_berkas(asli, enc, self.kunci_publik)
 
         with self.assertRaises(KunciTidakValid):
             mesin.dekripsi_berkas(enc, folder / "hasil.txt", kunci_lain)
@@ -237,7 +278,7 @@ class SistemEnkripsiTest(unittest.TestCase):
         enc = folder / "x.txt.enc"
         enc.write_bytes(b"jangan ditimpa")
         with self.assertRaises(FileExistsError):
-            mesin.enkripsi_berkas(asli, enc, self.kunci)
+            mesin.enkripsi_berkas(asli, enc, self.kunci_publik)
 
     # ------------------------------------------------------------------
     # Metadata, log, header
@@ -248,7 +289,7 @@ class SistemEnkripsiTest(unittest.TestCase):
         asli = folder / "info.txt"
         asli.write_text("abc", encoding="utf-8")
         enc = folder / "info.txt.enc"
-        mesin.enkripsi_berkas(asli, enc, self.kunci)
+        mesin.enkripsi_berkas(asli, enc, self.kunci_publik)
 
         info = mesin.baca_info_berkas(enc)
         self.assertEqual(info["nama"], "info.txt")
@@ -257,28 +298,52 @@ class SistemEnkripsiTest(unittest.TestCase):
         self.assertEqual(info["chunk"], mesin.CHUNK_DEFAULT)
         self.assertGreater(info["durasi_enkripsi"], 0)
 
+    def test_nama_asli_header_mengikuti_nama_sebenarnya(self):
+        folder = self._folder()
+        asli = folder / "salinan-sementara"
+        asli.write_text("isi", encoding="utf-8")
+        enc = folder / "hasil.enc"
+        mesin.enkripsi_berkas(
+            asli, enc, self.kunci_publik, nama_asli="../../laporan asli.txt"
+        )
+
+        info = mesin.baca_info_berkas(enc)
+        self.assertEqual(info["nama"], "laporan asli.txt")
+
+        hasil = folder / "pulih.txt"
+        mesin.dekripsi_berkas(enc, hasil, self.kunci)
+        self.assertEqual(hasil.read_text(encoding="utf-8"), "isi")
+
     def test_metadata_dan_log_diperbarui(self):
         folder = self._folder()
-        asli = folder / "laporan.txt"
-        asli.write_text("isi laporan\n" * 100, encoding="utf-8")
-        enc = folder / "laporan.txt.enc"
+        asli = folder / "catatan.txt"
+        asli.write_text("isi catatan\n" * 100, encoding="utf-8")
+        enc = folder / "catatan.txt.enc"
         meta_path = metadata.path_meta_default(enc)
         log_path = folder / "riwayat.log"
 
         mesin.enkripsi_berkas(
-            asli, enc, self.kunci, path_meta=str(meta_path), path_log=str(log_path)
+            asli,
+            enc,
+            self.kunci_publik,
+            path_meta=str(meta_path),
+            path_log=str(log_path),
         )
         data = json.loads(meta_path.read_text(encoding="utf-8"))
         self.assertIn("enkripsi", data)
         self.assertGreater(data["enkripsi"]["durasi_detik"], 0)
-        self.assertEqual(data["berkas"]["nama_asli"], "laporan.txt")
+        self.assertEqual(data["berkas"]["nama_asli"], "catatan.txt")
         self.assertEqual(
             data["berkas"]["algoritma"]["kunci"], "RSA-3072-OAEP-SHA256"
         )
 
-        hasil = folder / "laporan.hasil"
+        hasil = folder / "catatan.hasil"
         mesin.dekripsi_berkas(
-            enc, hasil, self.kunci, path_meta=str(meta_path), path_log=str(log_path)
+            enc,
+            hasil,
+            self.kunci,
+            path_meta=str(meta_path),
+            path_log=str(log_path),
         )
         data = json.loads(meta_path.read_text(encoding="utf-8"))
         self.assertIn("dekripsi", data)
@@ -295,7 +360,7 @@ class SistemEnkripsiTest(unittest.TestCase):
         asli = folder / "tanpa_meta.txt"
         asli.write_text("halo", encoding="utf-8")
         enc = folder / "tanpa_meta.txt.enc"
-        mesin.enkripsi_berkas(asli, enc, self.kunci)
+        mesin.enkripsi_berkas(asli, enc, self.kunci_publik)
 
         meta_path = metadata.path_meta_default(enc)
         self.assertFalse(meta_path.exists())
@@ -315,7 +380,7 @@ class SistemEnkripsiTest(unittest.TestCase):
         asli = folder / "akan_dihapus.bin"
         asli.write_bytes(os.urandom(2048))
         enc = folder / "akan_dihapus.bin.enc"
-        mesin.enkripsi_berkas(asli, enc, self.kunci)
+        mesin.enkripsi_berkas(asli, enc, self.kunci_publik)
 
         mesin.hapus_asli_setelah_verifikasi(str(asli), str(enc), self.kunci)
         self.assertFalse(asli.exists())
@@ -330,7 +395,7 @@ class SistemEnkripsiTest(unittest.TestCase):
         asli = folder / "aman.bin"
         asli.write_bytes(os.urandom(1024))
         enc = folder / "aman.bin.enc"
-        mesin.enkripsi_berkas(asli, enc, self.kunci)
+        mesin.enkripsi_berkas(asli, enc, self.kunci_publik)
 
         data = bytearray(enc.read_bytes())
         data[-1] ^= 0x01  # rusakkan tag
@@ -338,7 +403,9 @@ class SistemEnkripsiTest(unittest.TestCase):
 
         with self.assertRaises(IntegritasGagal):
             mesin.hapus_asli_setelah_verifikasi(str(asli), str(enc), self.kunci)
-        self.assertTrue(asli.exists(), "berkas asli tidak boleh dihapus saat verifikasi gagal")
+        self.assertTrue(
+            asli.exists(), "berkas asli tidak boleh dihapus saat verifikasi gagal"
+        )
 
 
 if __name__ == "__main__":

@@ -35,7 +35,6 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-import laporan
 import metadata
 from errors import (
     FormatTidakValid,
@@ -69,7 +68,6 @@ class HasilOperasi:
     sha256: str
     path_meta: Optional[str] = None
     path_log: Optional[str] = None
-    path_laporan: Optional[str] = None
     bit_kunci: int = 0
     durasi_enkripsi_detik: Optional[float] = None
 
@@ -219,19 +217,22 @@ def _meta_dasar(header: dict) -> dict:
 def enkripsi_berkas(
     berkas_masuk,
     berkas_keluar,
-    kunci_privat,
+    kunci_publik,
     *,
     chunk_size: int = CHUNK_DEFAULT,
+    nama_asli: Optional[str] = None,
     path_meta=None,
     path_log=None,
-    path_laporan=None,
     progres: Progres = None,
 ) -> HasilOperasi:
     """Enkripsi ``berkas_masuk`` menjadi ``berkas_keluar`` (.enc).
 
-    ``path_meta``, ``path_log``, dan ``path_laporan`` bersifat opsional; bila
-    diisi, metadata JSON, baris log, dan laporan HTML ditulis setelah enkripsi
-    berhasil.
+    ``kunci_publik`` adalah kunci publik RSA pemilik (objek ``RSAPublicKey``).
+    Demi kompatibilitas, objek kunci privat juga diterima dan kunci publiknya
+    diturunkan otomatis. ``nama_asli`` dipakai untuk nama di header ketika
+    berkas sumber merupakan salinan sementara (mis. hasil ekstrak ZIP).
+    ``path_meta`` dan ``path_log`` bersifat opsional; bila diisi, metadata JSON
+    dan baris log ditulis setelah enkripsi berhasil.
     """
     masuk = Path(berkas_masuk)
     keluar = Path(berkas_keluar)
@@ -239,6 +240,15 @@ def enkripsi_berkas(
     if not masuk.is_file():
         raise FileNotFoundError(f"Berkas sumber tidak ditemukan: {masuk}")
 
+    # Normalisasi: enkripsi selalu memakai bagian publik dari kunci.
+    if not hasattr(kunci_publik, "encrypt"):
+        kunci_publik = kunci_publik.public_key()
+
+    nama_header = (
+        Path(str(nama_asli).replace("\\", "/")).name
+        if nama_asli
+        else masuk.name
+    )
     ukuran = masuk.stat().st_size
     if ukuran > BATAS_UKURAN_BYTES:
         raise UkuranTerlaluBesar(
@@ -254,13 +264,13 @@ def enkripsi_berkas(
         raise ValueError("Ukuran chunk harus lebih dari 0 byte.")
 
     keluar.parent.mkdir(parents=True, exist_ok=True)
-    bit = kunci_privat.key_size
+    bit = kunci_publik.key_size
     aes_key = os.urandom(32)
     nonce = os.urandom(NONCE_BYTE)
-    wrapped = kunci_privat.public_key().encrypt(aes_key, _oaep())
+    wrapped = kunci_publik.encrypt(aes_key, _oaep())
     enkriptor = Cipher(algorithms.AES(aes_key), modes.GCM(nonce)).encryptor()
     enkriptor.authenticate_additional_data(
-        _aad(bit, masuk.name, ukuran, chunk_size)
+        _aad(bit, nama_header, ukuran, chunk_size)
     )
 
     mulai = time.perf_counter()
@@ -271,7 +281,7 @@ def enkripsi_berkas(
         with open(masuk, "rb") as fin, open(keluar, "wb") as fout:
             pos_hash, pos_durasi = _tulis_header(
                 fout,
-                nama=masuk.name,
+                nama=nama_header,
                 ukuran=ukuran,
                 nonce=nonce,
                 wrapped=wrapped,
@@ -323,7 +333,7 @@ def enkripsi_berkas(
 
     header = {
         "bit": bit,
-        "nama": masuk.name,
+        "nama": nama_header,
         "ukuran": ukuran,
         "sha256": sha_hex,
         "chunk": chunk_size,
@@ -344,17 +354,12 @@ def enkripsi_berkas(
         metadata.catat_log(
             path_log,
             "ENKRIPSI",
-            f"{masuk.name} -> {keluar.name}",
+            f"{nama_header} -> {keluar.name}",
             ukuran,
             durasi,
             hasil.throughput_mbps,
         )
         hasil.path_log = str(path_log)
-
-    if path_laporan:
-        hasil.path_laporan = str(
-            laporan.buat_laporan_html(hasil, kunci_privat, path_laporan)
-        )
 
     return hasil
 

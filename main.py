@@ -3,8 +3,9 @@
 
 Contoh:
     python main.py buat-kunci --keluaran kunci.pem
-    python main.py enkripsi laporan.pdf --kunci kunci.pem
+    python main.py enkripsi laporan.pdf --kunci kunci.pub.pem
     python main.py dekripsi laporan.pdf.enc --kunci kunci.pem
+    python main.py ekspor-publik --kunci kunci.pem
 """
 
 from __future__ import annotations
@@ -13,11 +14,12 @@ import argparse
 import getpass
 import os
 import sys
+import tempfile
 from pathlib import Path
 
+import batch_input
 import crypto_engine as mesin
 import key_manager
-import laporan
 import metadata
 from errors import (
     KesalahanSistemEnkripsi,
@@ -50,7 +52,7 @@ class _ProgresTerminal:
 
     def selesai(self) -> None:
         if self.aktif:
-            print(" " * 40, end="\r")
+            print(" " * 60, end="\r")
 
 
 def _minta_passphrase_baru() -> str:
@@ -105,130 +107,225 @@ def _angka_positif(teks: str) -> float:
     return nilai
 
 
+def _konfirmasi(pesan: str) -> bool:
+    try:
+        jawab = input(pesan).strip().lower()
+    except EOFError:
+        return False
+    return jawab in ("y", "ya", "yes")
+
+
 # ---------------------------------------------------------------------------
-# Perintah
+# Perintah kunci
 # ---------------------------------------------------------------------------
 
 
 def cmd_buat_kunci(args) -> None:
     keluaran = Path(args.keluaran)
+    publik = key_manager.path_publik(keluaran)
     if keluaran.exists() and not args.timpa:
         raise FileExistsError(
-            f"File kunci sudah ada: {keluaran} (gunakan --timpa untuk menggantinya)"
+            f"File kunci privat sudah ada: {keluaran} "
+            "(gunakan --timpa untuk menggantinya)"
+        )
+    if publik.exists() and not args.timpa:
+        raise FileExistsError(
+            f"File kunci publik sudah ada: {publik} "
+            "(gunakan --timpa untuk menggantinya)"
         )
 
-    print(f"Membuat kunci RSA-{args.bit} ...")
+    print(f"Membuat pasangan kunci RSA-{args.bit} ...")
     passphrase = _minta_passphrase_baru()
     kunci = key_manager.buat_kunci(
         keluaran, passphrase, bit=args.bit, timpa=args.timpa
     )
     fingerprint = key_manager.fingerprint_sha256(kunci)
 
-    print(f"\n✓ Kunci berhasil dibuat: {keluaran}")
-    print(f"  Algoritma  : RSA-{kunci.key_size}")
-    print("  Fingerprint: ")
+    print(f"\n✓ Pasangan kunci berhasil dibuat")
+    print(f"  Kunci publik  : {publik}")
+    print("    (untuk enkripsi, aman dibagikan, tanpa passphrase)")
+    print(f"  Kunci privat  : {keluaran}")
+    print("    (untuk dekripsi, rahasia, dilindungi passphrase, izin 0600)")
+    print(f"  Algoritma     : RSA-{kunci.key_size}")
+    print("  Fingerprint   : ")
     print(f"    {key_manager.format_fingerprint(fingerprint)}")
-    print("  Izin file  : 0600 (hanya pemilik)")
-    print("\n  PENTING: simpan passphrase dan file kunci ini.")
+    print("\n  PENTING: simpan passphrase dan kunci privat ini.")
     print("  Tanpa keduanya, berkas terenkripsi TIDAK dapat dibuka.")
 
 
 def cmd_info_kunci(args) -> None:
+    if args.publik:
+        kunci = key_manager.muat_kunci_publik(args.kunci)
+        fingerprint = key_manager.fingerprint_sha256(kunci)
+        print(f"✓ Kunci publik valid: {args.kunci}")
+        print(f"  Algoritma  : RSA-{kunci.key_size}")
+        print(f"  Fingerprint: {key_manager.format_fingerprint(fingerprint)}")
+        print("  Passphrase : tidak diperlukan untuk enkripsi")
+        return
+
     kunci = _muat_kunci(args.kunci)
     fingerprint = key_manager.fingerprint_sha256(kunci)
-    print(f"✓ Kunci valid: {args.kunci}")
+    print(f"✓ Kunci privat valid: {args.kunci}")
     print(f"  Algoritma  : RSA-{kunci.key_size}")
     print(f"  Fingerprint: {key_manager.format_fingerprint(fingerprint)}")
     print("  Kunci privat dilindungi passphrase: ya")
 
 
-def cmd_enkripsi(args) -> None:
-    sumber = Path(args.berkas)
-    if not sumber.is_file():
-        raise FileNotFoundError(f"Berkas sumber tidak ditemukan: {sumber}")
-
-    ukuran = sumber.stat().st_size
-    if ukuran > mesin.BATAS_UKURAN_BYTES:
-        raise UkuranTerlaluBesar(
-            f"Ukuran berkas {metadata.format_ukuran_detail(ukuran)} melebihi "
-            f"batas {metadata.format_ukuran_detail(mesin.BATAS_UKURAN_BYTES)}."
-        )
-
-    tujuan = Path(args.keluaran) if args.keluaran else Path(str(sumber) + ".enc")
-    if tujuan.resolve() == sumber.resolve():
-        raise ValueError("Berkas hasil tidak boleh menimpa berkas sumber.")
-    _pastikan_belum_ada(tujuan, args.timpa)
-
+def cmd_ekspor_publik(args) -> None:
     kunci = _muat_kunci(args.kunci)
-    chunk_size = max(1, int(args.chunk_mb * 1024 * 1024))
-    path_meta = metadata.path_meta_default(tujuan)
-    path_laporan = (
-        Path(args.laporan)
-        if args.laporan
-        else laporan.path_laporan_default(tujuan)
+    tujuan = (
+        Path(args.keluaran)
+        if args.keluaran
+        else key_manager.path_publik(args.kunci)
     )
+    key_manager.simpan_kunci_publik(kunci, tujuan, timpa=args.timpa)
 
-    progres = _ProgresTerminal("Mengenkripsi")
-    try:
-        hasil = mesin.enkripsi_berkas(
-            sumber,
-            tujuan,
-            kunci,
-            chunk_size=chunk_size,
-            path_meta=str(path_meta),
-            path_log=args.log,
-            path_laporan=str(path_laporan),
-            progres=progres,
+    fingerprint = key_manager.fingerprint_sha256(kunci)
+    print(f"✓ Kunci publik dibuat: {tujuan}")
+    print(f"  Algoritma  : RSA-{kunci.key_size}")
+    print(f"  Fingerprint: {key_manager.format_fingerprint(fingerprint)}")
+
+
+# ---------------------------------------------------------------------------
+# Perintah enkripsi
+# ---------------------------------------------------------------------------
+
+
+def _siapkan_daftar(args):
+    sumber = []
+    for teks in args.berkas:
+        path = Path(teks)
+        if not path.is_file():
+            raise FileNotFoundError(f"Berkas tidak ditemukan: {path}")
+        sumber.append((path.name, path))
+    return sumber
+
+
+def _target_enkripsi(item, args, jumlah) -> Path:
+    if args.keluaran:
+        if jumlah > 1:
+            raise ValueError(
+                "Opsi --keluaran hanya berlaku untuk satu berkas hasil. "
+                "Hapus --keluaran untuk memproses batch."
+            )
+        return Path(args.keluaran)
+    return item.folder_keluar / f"{item.nama}.enc"
+
+
+def cmd_enkripsi(args) -> None:
+    kunci = key_manager.muat_kunci_publik(args.kunci)
+
+    with tempfile.TemporaryDirectory(prefix="enkripsi-cli-") as teks_tmp:
+        tmp = Path(teks_tmp)
+        daftar = batch_input.siapkan_masukan(
+            _siapkan_daftar(args), tmp / "kerja"
         )
-    finally:
-        progres.selesai()
 
-    ukuran_enc = Path(hasil.berkas_keluar).stat().st_size
-    print("✓ Enkripsi selesai")
-    print(
-        f"  Berkas asli       : {hasil.berkas_masuk} "
-        f"({metadata.format_ukuran(hasil.ukuran_bytes)})"
-    )
-    print(
-        f"  Berkas terenkripsi: {hasil.berkas_keluar} "
-        f"({metadata.format_ukuran(ukuran_enc)})"
-    )
-    print(f"  Algoritma         : RSA-{hasil.bit_kunci}-OAEP-SHA256 + AES-256-GCM")
-    print(f"  Durasi            : {hasil.durasi_detik:.3f} detik")
-    print(f"  Throughput        : {hasil.throughput_mbps:.2f} MB/s")
-    print(f"  SHA-256 asli      : {hasil.sha256}")
-    if hasil.path_meta:
-        print(f"  Metadata          : {hasil.path_meta}")
-    if hasil.path_laporan:
-        print(f"  Laporan           : {hasil.path_laporan}")
-    if hasil.path_log:
-        print(f"  Log               : {hasil.path_log}")
+        target_peta: dict[Path, Path] = {}
+        konflik = []
+        for item in daftar:
+            target = _target_enkripsi(item, args, len(daftar))
+            if item.sumber_asli and target.resolve() == item.sumber_asli.resolve():
+                raise ValueError(
+                    "Berkas hasil tidak boleh menimpa berkas sumber."
+                )
+            target_peta[item.path] = target
+            if target.exists() and not args.timpa:
+                konflik.append(str(target))
 
-    if args.hapus_asli:
-        print("\nPERINGATAN: berkas asli akan dihapus setelah diverifikasi.")
-        print("Tanpa file kunci + passphrase, data TIDAK dapat dipulihkan.")
-        try:
-            jawab = input(f"Hapus '{sumber.name}' sekarang? [y/N]: ").strip().lower()
-        except EOFError:
-            jawab = ""
-        if jawab in ("y", "ya", "yes"):
-            verifikasi = _ProgresTerminal("Memverifikasi")
+        if konflik:
+            raise FileExistsError(
+                "Berkas hasil berikut sudah ada (gunakan --timpa): "
+                + ", ".join(konflik)
+            )
+
+        setuju_hapus = False
+        jumlah_asli = sum(1 for item in daftar if item.sumber_asli)
+        if args.hapus_asli and jumlah_asli:
+            print(
+                f"\nPERINGATAN: {jumlah_asli} berkas asli akan dihapus setelah "
+                "diverifikasi."
+            )
+            print("Tanpa kunci privat + passphrase, data TIDAK dapat dipulihkan.")
+            setuju_hapus = _konfirmasi(
+                f"Hapus {jumlah_asli} berkas asli sekarang? [y/N]: "
+            )
+
+        berhasil = 0
+        gagal = 0
+        for urutan, item in enumerate(daftar, 1):
+            target = target_peta[item.path]
             try:
-                mesin.hapus_asli_setelah_verifikasi(
-                    str(sumber), str(tujuan), kunci, progres=verifikasi
+                if target.exists():
+                    target.unlink()
+                meta_path = metadata.path_meta_default(target)
+                chunk_size = max(1, int(args.chunk_mb * 1024 * 1024))
+
+                progres = _ProgresTerminal(
+                    f"[{urutan}/{len(daftar)}] Mengenkripsi {item.nama}"
                 )
-            finally:
-                verifikasi.selesai()
-            if args.log:
-                metadata.catat_log(
-                    args.log,
-                    "HAPUS-ASLI",
-                    str(sumber),
-                    hasil.ukuran_bytes,
+                try:
+                    hasil = mesin.enkripsi_berkas(
+                        item.path,
+                        target,
+                        kunci,
+                        chunk_size=chunk_size,
+                        nama_asli=item.nama,
+                        path_meta=str(meta_path),
+                        path_log=args.log,
+                        progres=progres,
+                    )
+                finally:
+                    progres.selesai()
+
+                print(
+                    f"[{urutan}/{len(daftar)}] ✓ {item.nama} -> {target.name} "
+                    f"({metadata.format_ukuran(hasil.ukuran_bytes)}, "
+                    f"{hasil.durasi_detik:.3f} detik)"
                 )
-            print(f"✓ Berkas asli dihapus: {sumber}")
-        else:
-            print("Berkas asli dipertahankan.")
+                berhasil += 1
+
+                if setuju_hapus and item.sumber_asli:
+                    verifikasi = _ProgresTerminal(
+                        f"[{urutan}/{len(daftar)}] Memverifikasi {item.nama}"
+                    )
+                    try:
+                        mesin.hapus_asli_setelah_verifikasi(
+                            str(item.sumber_asli),
+                            str(target),
+                            kunci,
+                            progres=verifikasi,
+                        )
+                    finally:
+                        verifikasi.selesai()
+                    if args.log:
+                        metadata.catat_log(
+                            args.log,
+                            "HAPUS-ASLI",
+                            str(item.sumber_asli),
+                            hasil.ukuran_bytes,
+                        )
+                    print(f"    berkas asli dihapus: {item.sumber_asli}")
+            except Exception as kesalahan:  # noqa: BLE001
+                gagal += 1
+                print(f"✗ {item.nama}: {kesalahan}", file=sys.stderr)
+                try:
+                    target.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    print(
+        f"\n✓ Selesai: {berhasil} berhasil"
+        + (f", {gagal} gagal" if gagal else "")
+        + "."
+    )
+    if gagal:
+        raise KesalahanSistemEnkripsi(f"{gagal} berkas gagal diproses.")
+
+
+# ---------------------------------------------------------------------------
+# Perintah dekripsi
+# ---------------------------------------------------------------------------
 
 
 def _tujuan_dekripsi(sumber: Path, keluaran: str | None, nama_asli: str) -> Path:
@@ -243,54 +340,114 @@ def _tujuan_dekripsi(sumber: Path, keluaran: str | None, nama_asli: str) -> Path
 
 
 def cmd_dekripsi(args) -> None:
-    sumber = Path(args.berkas)
-    if not sumber.is_file():
-        raise FileNotFoundError(f"Berkas .enc tidak ditemukan: {sumber}")
-
-    info = mesin.baca_info_berkas(sumber)
-    tujuan = _tujuan_dekripsi(sumber, args.keluaran, info["nama"])
-    if tujuan.resolve() == sumber.resolve():
-        raise ValueError("Berkas hasil tidak boleh menimpa berkas .enc sumber.")
-    _pastikan_belum_ada(tujuan, args.timpa)
-
     kunci = _muat_kunci(args.kunci)
-    path_meta = metadata.path_meta_default(sumber)
 
-    progres = _ProgresTerminal("Mendekripsi")
-    try:
-        hasil = mesin.dekripsi_berkas(
-            sumber,
-            tujuan,
-            kunci,
-            path_meta=str(path_meta),
-            path_log=args.log,
-            progres=progres,
+    with tempfile.TemporaryDirectory(prefix="dekripsi-cli-") as teks_tmp:
+        tmp = Path(teks_tmp)
+        daftar = batch_input.siapkan_masukan(
+            _siapkan_daftar(args),
+            tmp / "kerja",
+            batas_item=mesin.BATAS_UKURAN_BYTES + batch_input.OVERHEAD_ENC_BYTES,
+            batas_total_zip=mesin.BATAS_UKURAN_BYTES
+            + batch_input.OVERHEAD_ENC_BYTES,
         )
-    finally:
-        progres.selesai()
 
-    print("✓ Dekripsi selesai")
+        info_peta: dict[Path, dict] = {}
+        for item in daftar:
+            info = mesin.baca_info_berkas(item.path)
+            if info["ukuran"] > mesin.BATAS_UKURAN_BYTES:
+                raise UkuranTerlaluBesar(
+                    f"`{item.nama}` berisi data "
+                    f"{metadata.format_ukuran_detail(info['ukuran'])} yang "
+                    "melebihi batas 20 MB."
+                )
+            info_peta[item.path] = info
+
+        if args.keluaran and len(daftar) > 1:
+            raise ValueError(
+                "Opsi --keluaran hanya berlaku untuk satu berkas hasil. "
+                "Hapus --keluaran untuk memproses batch."
+            )
+
+        target_peta: dict[Path, Path] = {}
+        dipakai_per_folder: dict[Path, set[str]] = {}
+        konflik = []
+        for item in daftar:
+            info = info_peta[item.path]
+            if args.keluaran:
+                target = _tujuan_dekripsi(
+                    item.sumber_asli or item.path, args.keluaran, info["nama"]
+                )
+            else:
+                dipakai = dipakai_per_folder.setdefault(
+                    item.folder_keluar, set()
+                )
+                nama = batch_input.nama_unik(
+                    batch_input.nama_aman(info["nama"], "hasil"), dipakai
+                )
+                target = item.folder_keluar / nama
+
+            if item.sumber_asli and target.resolve() == item.sumber_asli.resolve():
+                raise ValueError(
+                    "Berkas hasil tidak boleh menimpa berkas .enc sumber."
+                )
+            target_peta[item.path] = target
+            if target.exists() and not args.timpa:
+                konflik.append(str(target))
+
+        if konflik:
+            raise FileExistsError(
+                "Berkas hasil berikut sudah ada (gunakan --timpa): "
+                + ", ".join(konflik)
+            )
+
+        berhasil = 0
+        gagal = 0
+        for urutan, item in enumerate(daftar, 1):
+            target = target_peta[item.path]
+            try:
+                if target.exists():
+                    target.unlink()
+                meta_path = metadata.path_meta_default(
+                    Path(str(target) + ".enc")
+                )
+
+                progres = _ProgresTerminal(
+                    f"[{urutan}/{len(daftar)}] Mendekripsi {item.nama}"
+                )
+                try:
+                    hasil = mesin.dekripsi_berkas(
+                        item.path,
+                        target,
+                        kunci,
+                        path_meta=str(meta_path),
+                        path_log=args.log,
+                        progres=progres,
+                    )
+                finally:
+                    progres.selesai()
+
+                print(
+                    f"[{urutan}/{len(daftar)}] ✓ {item.nama} -> {target.name} "
+                    f"({metadata.format_ukuran(hasil.ukuran_bytes)}, "
+                    f"{hasil.durasi_detik:.3f} detik, SHA-256 cocok)"
+                )
+                berhasil += 1
+            except Exception as kesalahan:  # noqa: BLE001
+                gagal += 1
+                print(f"✗ {item.nama}: {kesalahan}", file=sys.stderr)
+                try:
+                    target.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
     print(
-        f"  Berkas .enc      : {hasil.berkas_masuk} "
-        f"({metadata.format_ukuran(Path(hasil.berkas_masuk).stat().st_size)})"
+        f"\n✓ Selesai: {berhasil} berhasil"
+        + (f", {gagal} gagal" if gagal else "")
+        + "."
     )
-    print(
-        f"  Berkas hasil     : {hasil.berkas_keluar} "
-        f"({metadata.format_ukuran(hasil.ukuran_bytes)})"
-    )
-    print(f"  Algoritma        : RSA-{hasil.bit_kunci}-OAEP-SHA256 + AES-256-GCM")
-    print(f"  Durasi dekripsi  : {hasil.durasi_detik:.3f} detik")
-    print(f"  Throughput       : {hasil.throughput_mbps:.2f} MB/s")
-    if hasil.durasi_enkripsi_detik is not None:
-        print(
-            f"  Durasi enkripsi  : {hasil.durasi_enkripsi_detik:.3f} detik "
-            "(tercatat saat enkripsi)"
-        )
-    print(f"  SHA-256          : {hasil.sha256} (cocok)")
-    if Path(path_meta).is_file():
-        print(f"  Metadata         : {path_meta}")
-    if hasil.path_log:
-        print(f"  Log              : {hasil.path_log}")
+    if gagal:
+        raise KesalahanSistemEnkripsi(f"{gagal} berkas gagal diproses.")
 
 
 # ---------------------------------------------------------------------------
@@ -302,15 +459,17 @@ def _buat_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="main.py",
         description=(
-            "Sistem enkripsi berkas: AES-256-GCM + RSA-OAEP, "
-            "kunci .pem dilindungi passphrase."
+            "Sistem enkripsi berkas: AES-256-GCM + RSA-OAEP, kunci publik "
+            "untuk enkripsi, kunci privat berpassphrase untuk dekripsi."
         ),
     )
     sub = parser.add_subparsers(dest="perintah", required=True, metavar="perintah")
 
-    p = sub.add_parser("buat-kunci", help="Buat file kunci .pem baru")
+    p = sub.add_parser("buat-kunci", help="Buat pasangan kunci publik + privat")
     p.add_argument(
-        "--keluaran", default="kunci.pem", help="lokasi file kunci (default: kunci.pem)"
+        "--keluaran",
+        default="kunci.pem",
+        help="lokasi kunci privat (default: kunci.pem; publik: <nama>.pub.pem)",
     )
     p.add_argument(
         "--bit",
@@ -320,19 +479,47 @@ def _buat_parser() -> argparse.ArgumentParser:
         help="panjang kunci RSA (default: 3072)",
     )
     p.add_argument(
-        "--timpa", action="store_true", help="timpa file kunci bila sudah ada"
+        "--timpa", action="store_true", help="timpa pasangan kunci bila sudah ada"
     )
     p.set_defaults(fungsi=cmd_buat_kunci)
 
     p = sub.add_parser("info-kunci", help="Tampilkan informasi & fingerprint kunci")
     p.add_argument("--kunci", default="kunci.pem", help="lokasi file kunci")
+    p.add_argument(
+        "--publik",
+        action="store_true",
+        help="periksa kunci publik (tanpa passphrase)",
+    )
     p.set_defaults(fungsi=cmd_info_kunci)
 
-    p = sub.add_parser("enkripsi", help="Enkripsi sebuah berkas")
-    p.add_argument("berkas", help="berkas yang akan dienkripsi")
-    p.add_argument("--kunci", default="kunci.pem", help="lokasi file kunci")
+    p = sub.add_parser(
+        "ekspor-publik",
+        help="Turunkan kunci publik dari kunci privat lama",
+    )
+    p.add_argument("--kunci", default="kunci.pem", help="lokasi kunci privat")
     p.add_argument(
-        "--keluaran", help="nama berkas .enc hasil (default: <berkas>.enc)"
+        "--keluaran",
+        help="lokasi kunci publik (default: <nama>.pub.pem)",
+    )
+    p.add_argument(
+        "--timpa", action="store_true", help="timpa kunci publik bila sudah ada"
+    )
+    p.set_defaults(fungsi=cmd_ekspor_publik)
+
+    p = sub.add_parser("enkripsi", help="Enkripsi satu atau banyak berkas / ZIP")
+    p.add_argument(
+        "berkas",
+        nargs="+",
+        help="berkas yang akan dienkripsi (bisa banyak atau .zip)",
+    )
+    p.add_argument(
+        "--kunci",
+        default="kunci.pub.pem",
+        help="lokasi kunci publik (default: kunci.pub.pem)",
+    )
+    p.add_argument(
+        "--keluaran",
+        help="nama berkas .enc hasil (hanya untuk satu berkas)",
     )
     p.add_argument(
         "--hapus-asli",
@@ -348,27 +535,37 @@ def _buat_parser() -> argparse.ArgumentParser:
         help="ukuran chunk pemrosesan dalam MB (default: 1)",
     )
     p.add_argument(
-        "--log", default=metadata.LOG_DEFAULT, help="lokasi file log (default: riwayat.log)"
-    )
-    p.add_argument(
-        "--laporan",
-        help="lokasi laporan HTML hasil enkripsi (default: <berkas>.enc.laporan.html)",
+        "--log",
+        default=metadata.LOG_DEFAULT,
+        help="lokasi file log (default: riwayat.log)",
     )
     p.set_defaults(fungsi=cmd_enkripsi)
 
-    p = sub.add_parser("dekripsi", help="Dekripsi sebuah berkas .enc")
-    p.add_argument("berkas", help="berkas .enc yang akan didekripsi")
-    p.add_argument("--kunci", default="kunci.pem", help="lokasi file kunci")
+    p = sub.add_parser(
+        "dekripsi", help="Dekripsi satu atau banyak berkas .enc / ZIP"
+    )
+    p.add_argument(
+        "berkas",
+        nargs="+",
+        help="berkas .enc yang akan didekripsi (bisa banyak atau .zip)",
+    )
+    p.add_argument(
+        "--kunci",
+        default="kunci.pem",
+        help="lokasi kunci privat (default: kunci.pem)",
+    )
     p.add_argument(
         "--keluaran",
         help=(
-            "folder (diakhiri '/') atau nama berkas hasil. "
-            "Default: folder yang sama dengan nama asli"
+            "folder (diakhiri '/') atau nama berkas hasil; hanya untuk satu "
+            "berkas. Default: folder yang sama dengan nama asli"
         ),
     )
     p.add_argument("--timpa", action="store_true", help="timpa berkas hasil")
     p.add_argument(
-        "--log", default=metadata.LOG_DEFAULT, help="lokasi file log (default: riwayat.log)"
+        "--log",
+        default=metadata.LOG_DEFAULT,
+        help="lokasi file log (default: riwayat.log)",
     )
     p.set_defaults(fungsi=cmd_dekripsi)
 
