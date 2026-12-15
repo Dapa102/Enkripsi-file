@@ -10,7 +10,7 @@ dan dicatat ke console, header berkas `.enc`, metadata `.json`, serta log
 Tersedia dua antarmuka:
 
 - **CLI** — dijalankan dari terminal, cocok untuk otomasi dan pengujian.
-- **GUI Tkinter** — jendela grafis dengan tab Kunci, Enkripsi, dan Dekripsi.
+- **Web Streamlit** — antarmuka di browser dengan tab Kunci, Enkripsi, dan Dekripsi.
 
 ---
 
@@ -21,7 +21,7 @@ Tersedia dua antarmuka:
 3. [Instalasi](#instalasi)
 4. [Mulai Cepat](#mulai-cepat)
 5. [Panduan CLI](#panduan-cli)
-6. [Panduan GUI](#panduan-gui)
+6. [Panduan Web (Streamlit)](#panduan-web-streamlit)
 7. [Berkas yang Dihasilkan](#berkas-yang-dihasilkan)
 8. [Cara Kerja](#cara-kerja)
 9. [Keamanan dan Batasan](#keamanan-dan-batasan)
@@ -44,8 +44,9 @@ Tersedia dua antarmuka:
 | Laporan HTML | Setelah enkripsi berhasil, dibuat laporan `.html` mandiri (status, hash, algoritma, fingerprint kunci) yang dapat disimpan/diunduh |
 | Pencatatan durasi | Durasi & throughput muncul di console, header `.enc`, metadata `.json`, dan `riwayat.log` |
 | Metadata terpisah | Satu berkas `namafile.enc.meta.json` yang diperbarui saat dekripsi |
-| CLI + GUI | Terminal dan antarmuka Tkinter berbagi mesin yang sama |
-| Hapus berkas asli (opsional) | Nonaktif secara default; bila diminta, berkas asli baru dihapus **setelah** hasil enkripsi diverifikasi |
+| CLI + Web | Terminal dan antarmuka web Streamlit berbagi mesin yang sama |
+| Berkas hasil terpusat | Semua hasil enkripsi/dekripsi disimpan di folder `keluaran/` dan dapat diunduh dari browser |
+| Hapus berkas asli (opsional) | Nonaktif secara default; pada mode unggah browser, salinan kerja di server baru dihapus **setelah** hasil enkripsi diverifikasi |
 | Uji otomatis | 20 tes `unittest` mencakup roundtrip, batas ukuran, laporan, passphrase salah, kunci salah, berkas diubah, metadata, dan log |
 
 ---
@@ -54,7 +55,7 @@ Tersedia dua antarmuka:
 
 - **Python 3.10+** (dikembangkan dan diuji dengan Python 3.12)
 - Library [`cryptography`](https://cryptography.io/) versi 41 atau lebih baru
-- **Tkinter** hanya diperlukan untuk GUI (di Linux biasanya paket `python3-tk`)
+- Library [`streamlit`](https://streamlit.io/) versi 1.31 atau lebih baru untuk antarmuka web
 
 ---
 
@@ -70,17 +71,11 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-Untuk GUI di Debian/Ubuntu:
-
-```bash
-sudo apt install python3-tk
-```
-
 Cek instalasi:
 
 ```bash
 python3 main.py --help
-python3 -c "import tkinter; print('Tkinter siap')"
+python3 -c "import streamlit; print('Streamlit', streamlit.__version__)"
 ```
 
 ---
@@ -114,6 +109,15 @@ Contoh keluaran enkripsi:
   Laporan           : /home/user/laporan.pdf.enc.laporan.html
   Log               : riwayat.log
 ```
+
+Untuk memakai antarmuka web:
+
+```bash
+streamlit run app.py
+```
+
+Browser akan terbuka di `http://localhost:8501`. Berkas hasil disimpan di
+folder `keluaran/` dan dapat diunduh dari halaman hasil.
 
 > **Penting:** file `kunci.pem` dan passphrase adalah satu-satunya cara membuka
 > data. **Tidak ada mekanisme pemulihan.** Simpan keduanya di tempat aman dan
@@ -189,8 +193,8 @@ fingerprint kunci publik.
 - Buka laporan di peramban, lalu gunakan **Cetak → Simpan sebagai PDF** bila
   membutuhkan PDF.
 - Di CLI, lokasi laporan dapat diubah dengan `--laporan hasil/laporan.html`.
-- Di GUI, tombol **Unduh Laporan (HTML)** menyimpan salinan laporan ke lokasi
-  pilihan Anda setelah enkripsi selesai.
+- Di antarmuka web, gunakan tombol **Unduh laporan HTML** atau pratinjau
+  laporan pada bagian hasil enkripsi.
 
 ### `dekripsi`
 
@@ -232,39 +236,44 @@ ditulis ke log.
 
 ---
 
-## Panduan GUI
+## Panduan Web (Streamlit)
 
 Jalankan:
 
 ```bash
-python3 gui.py
+streamlit run app.py
 ```
 
-Jendela memiliki tiga tab:
+Streamlit akan menjalankan server lokal dan membuka browser di
+`http://localhost:8501`. Halaman memiliki tiga tab:
 
 1. **Kunci**
-   - Tentukan lokasi file kunci (default `kunci.pem`).
+   - Tentukan nama file kunci (default `kunci.pem`).
    - Pilih panjang RSA (default 3072).
    - Isi passphrase dan ulangi.
-   - Klik **Buat Kunci Baru**. Fingerprint akan ditampilkan.
+   - Klik **Buat Kunci Baru**. Fingerprint akan ditampilkan dan file `.pem`
+     dapat diunduh.
 
 2. **Enkripsi**
-   - Pilih berkas, file kunci, dan isi passphrase.
-   - Centang *"Hapus berkas asli setelah enkripsi"* bila diinginkan
-     (nonaktif secara default, disertai dialog peringatan).
-   - Klik **Enkripsi Berkas**. Progress bar dan status berjalan di latar
-     belakang sehingga jendela tidak membeku.
-   - Setelah selesai, dialog menampilkan durasi, throughput, dan lokasi hasil.
+   - Unggah berkas yang akan dienkripsi melalui browser.
+   - Unggah file kunci `.pem` dan isi passphrase.
+   - Centang *"Hapus berkas asli setelah verifikasi"* bila diinginkan
+     (nonaktif secara default). Karena berkas berasal dari unggahan browser,
+     yang dihapus adalah salinan kerja di server; berkas asli di komputer Anda
+     tidak berubah.
+   - Klik **Enkripsi Berkas**. Progress bar berjalan selama proses.
+   - Setelah selesai, tersedia tombol unduh untuk berkas `.enc`, metadata
+     JSON, dan laporan HTML, serta pratinjau laporan.
 
 3. **Dekripsi**
-   - Pilih berkas `.enc`, file kunci, dan passphrase.
-   - Folder hasil bersifat opsional; kosongkan untuk menyimpan di samping
-     berkas `.enc`.
-   - Klik **Dekripsi Berkas**.
+   - Unggah berkas `.enc` dan file kunci `.pem`, lalu isi passphrase.
+   - Header berkas ditampilkan lebih dahulu (nama asli, ukuran, algoritma).
+   - Klik **Dekripsi Berkas**. Hasil dapat diunduh dari halaman hasil.
 
-Field passphrase disamarkan dan dibersihkan otomatis setelah operasi selesai.
-Jika `python3 gui.py` gagal dengan `No module named tkinter`, pasang
-`python3-tk` seperti pada bagian [Instalasi](#instalasi).
+Semua berkas hasil disimpan di folder `keluaran/` di akar proyek. Passphrase
+disamarkan dan dibersihkan otomatis setelah operasi berhasil. Aplikasi ini
+dirancang untuk dijalankan di `localhost`; jangan membukanya ke jaringan publik
+tanpa autentikasi dan HTTPS.
 
 ---
 
@@ -404,7 +413,7 @@ namafile.enc
 Durasi diukur dengan `time.perf_counter()` di sekitar proses kriptografi dan
 I/O, lalu dicatat di **empat tempat**:
 
-1. Console (CLI/GUI)
+1. Hasil di CLI/web
 2. Header `.enc` (durasi enkripsi, ikut terbaca saat dekripsi)
 3. Metadata `.json`
 4. `riwayat.log`
@@ -426,6 +435,9 @@ Throughput dihitung sebagai `ukuran / durasi` dalam MB/s (1 MB = 1024×1024 B).
 - **SHA-256** memverifikasi isi hasil dekripsi.
 - **Header diautentikasi** sebagai AAD GCM.
 - File kunci ditulis dengan izin **0600** dan secara atomik.
+- Antarmuka web Streamlit dirancang untuk penggunaan lokal; berkas unggahan
+  diproses di komputer yang sama dan salinan sementara dibersihkan setelah
+  operasi selesai.
 - Passphrase tidak pernah masuk argumen CLI, log, atau metadata.
 - Berkas hasil ditulis ke file sementara di direktori tujuan; bila gagal,
   berkas setengah jadi dihapus.
@@ -459,19 +471,20 @@ Throughput dihitung sebagai `ukuran / durasi` dalam MB/s (1 MB = 1024×1024 B).
 ```text
 sistem-enkripsi-file/
 ├── main.py              # CLI: buat-kunci, info-kunci, enkripsi, dekripsi
-├── gui.py               # GUI Tkinter (3 tab)
+├── app.py               # Antarmuka web Streamlit (3 tab)
 ├── crypto_engine.py     # Format .enc, streaming AES-GCM, RSA-OAEP, batas 20 MiB, timing
 ├── key_manager.py       # Pembuatan/pemuatan kunci PEM berpassphrase
 ├── laporan.py           # Laporan HTML hasil enkripsi (bisa disimpan/diunduh)
 ├── metadata.py          # Metadata JSON atomik + log riwayat
 ├── errors.py            # Exception khusus dengan pesan berbahasa Indonesia
-├── requirements.txt     # cryptography>=41.0
+├── requirements.txt     # cryptography>=41.0, streamlit>=1.31
 ├── README.md
+├── keluaran/            # (dibuat otomatis) berkas hasil dari antarmuka web
 └── tests/
     └── test_sistem.py   # 20 tes unittest
 ```
 
-Alur dependensi: `main.py` dan `gui.py` → `crypto_engine.py` →
+Alur dependensi: `main.py` dan `app.py` → `crypto_engine.py` →
 `laporan.py`, `key_manager.py`, `metadata.py`, `errors.py`.
 
 ---
@@ -516,7 +529,9 @@ OK
 | Gejala | Penyebab & solusi |
 |---|---|
 | `ModuleNotFoundError: No module named 'cryptography'` | Jalankan `pip install -r requirements.txt` (pastikan virtualenv aktif) |
-| `No module named 'tkinter'` | Linux: `sudo apt install python3-tk`. Windows/macOS: pasang ulang Python dengan opsi Tcl/Tk |
+| `ModuleNotFoundError: No module named 'streamlit'` | Jalankan `pip install -r requirements.txt`, lalu cek dengan `python3 -c "import streamlit"` |
+| `streamlit: command not found` | Aktifkan virtualenv atau jalankan `python3 -m streamlit run app.py` |
+| Port `8501` sudah dipakai | Jalankan `streamlit run app.py --server.port 8502` |
 | `Passphrase salah. Sisa percobaan: 2.` | Ketik ulang passphrase. Setelah 3 kali perintah berhenti |
 | `Passphrase salah atau file kunci rusak.` | Pastikan file `.pem` tidak korup dan passphrase benar |
 | `Kunci privat tidak cocok dengan berkas .enc ini.` | File kunci bukan pasangan berkas `.enc` tersebut |
@@ -524,7 +539,8 @@ OK
 | `Berkas sudah ada: ... (gunakan --timpa)` | Tambahkan `--timpa` bila memang ingin menimpa |
 | `Berkas bukan berkas .enc yang valid.` | File yang dipilih bukan hasil enkripsi sistem ini |
 | `GetPassWarning: Can not control echo` | Muncul saat passphrase di-*pipe* (mis. untuk otomasi); pada terminal normal tidak muncul |
-| GUI tidak muncul | Pastikan ada lingkungan grafis (X11/Wayland); di server gunakan CLI |
+| Halaman web tidak terbuka otomatis | Buka `http://localhost:8501` secara manual di browser |
+| Berkas di komputer tidak terhapus dari antarmuka web | Browser tidak dapat menghapus berkas lokal; opsi hapus hanya berlaku untuk salinan kerja di server |
 
 ---
 
@@ -532,8 +548,9 @@ OK
 
 **Apakah berkas asli otomatis terhapus?**
 Tidak. Default-nya berkas asli dipertahankan. Gunakan `--hapus-asli` (CLI)
-atau centang opsi serupa di GUI; penghapusan hanya dilakukan setelah hasil
-enkripsi diverifikasi dan Anda mengonfirmasi.
+atau centang opsi serupa di antarmuka web; pada mode unggah browser, yang
+dihapus adalah salinan kerja di server setelah hasil enkripsi diverifikasi.
+Berkas asli di komputer Anda tidak berubah.
 
 **Bisakah membuka `.enc` tanpa `kunci.pem`?**
 Tidak. Tanpa kunci privat dan passphrase yang benar, isi tidak dapat

@@ -5,6 +5,9 @@
 *.laporan.html
 riwayat.log
 
+# Hasil aplikasi web
+keluaran/
+
 # Python
 __pycache__/
 *.py[cod]
